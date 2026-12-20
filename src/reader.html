@@ -886,13 +886,19 @@
         }
         // 重新根据滚动位置修正页码
         currentPage = pageOfChar;
+        suppressScrollSyncUntil = Date.now() + 250;
         updatePageInfo();
       }
+
+      // 程序化跳转后短暂抑制 onContentScroll 的页码反推：
+      // 锚定到页首字符时，视口顶部探测可能命中上一页末字符，把刚翻好的页码改回去
+      let suppressScrollSyncUntil = 0;
 
       // 滚动时：根据视口顶部字符反推当前页；滚到窗口边缘时自动滑动窗口（精确锚定，无跳动）
       let scrollTimer = null;
       function onContentScroll() {
         if (syncingScroll) return;
+        if (Date.now() < suppressScrollSyncUntil) return;
         const container = textContentEl.parentElement;
         const maxScroll = Math.max(1, container.scrollHeight - container.clientHeight);
         const charPos = charAtViewportTop();
@@ -929,6 +935,7 @@
           }
         }
         syncingScroll = false;
+        suppressScrollSyncUntil = Date.now() + 250;
       }
 
       // 监听正文区滚动（节流）
@@ -1092,6 +1099,81 @@
         if (currentPage > 1) {
           goToPage(currentPage - 1);
         }
+      }
+
+      /* ---------- 键盘方向键移动（上下=一行，左右=5 行，PageUp/PageDown=翻页） ---------- */
+      function lineHeightPx() {
+        return Math.max(1, fontSize * lineHeight);
+      }
+
+      // 当前视口可见行数
+      function visibleLineCount() {
+        const container = textContentEl.parentElement;
+        return Math.max(1, Math.floor(container.clientHeight / lineHeightPx()));
+      }
+
+      // 视口顶部字符处的一行大致字符数（以当前窗口密度估算：可见字符数 / 可见行数）
+      function charsPerLine() {
+        return Math.max(1, Math.round(visibleCharCount() / visibleLineCount()));
+      }
+
+      // 按 scrollTop 像素滚动（上下箭头用），窗口边界由 onContentScroll 自动滑动窗口
+      function scrollByLines(lines) {
+        if (!fullContent) return;
+        const container = textContentEl.parentElement;
+        const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+        container.scrollTop = Math.max(0, Math.min(maxScroll, container.scrollTop + lines * lineHeightPx()));
+        updatePageInfo();
+      }
+
+      // 视口顶部字符移动指定行数（左右箭头用）：按字符精确锚定，窗口外先重渲染窗口
+      function moveByLines(lines) {
+        if (!fullContent) return;
+        const topChar = viewportTopChar();
+        let target = topChar + lines * charsPerLine();
+        target = Math.max(0, Math.min(fullContent.length - 1, target));
+        if (target === topChar) return; // 已到开头 / 末尾，不再重复
+        const pageOfChar = Math.floor(target / CHARS_PER_PAGE) + 1;
+        if (pageOfChar < windowStartPage || pageOfChar > windowStartPage + WINDOW_PAGES - 1) {
+          renderWindow(Math.max(1, pageOfChar - 2), false);
+        }
+        const pos = scrollTopForChar(target);
+        if (pos !== null) {
+          syncingScroll = true;
+          textContentEl.parentElement.scrollTop = pos;
+          syncingScroll = false;
+        }
+        currentPage = pageOfChar;
+        suppressScrollSyncUntil = Date.now() + 250;
+        updatePageInfo();
+      }
+
+      // 长按重复：初按立即执行一次，450ms 后以 90ms 间隔持续执行；到边界时停止
+      const NAV_KEYS = {
+        ArrowUp: { fn: () => scrollByLines(-1), atLimit: () => textContentEl.parentElement.scrollTop <= 0 },
+        ArrowDown: { fn: () => scrollByLines(1), atLimit: () => { const c = textContentEl.parentElement; return c.scrollTop >= c.scrollHeight - c.clientHeight - 1; } },
+        ArrowLeft: { fn: () => moveByLines(-5), atLimit: () => viewportTopChar() <= 0 },
+        ArrowRight: { fn: () => moveByLines(5), atLimit: () => viewportTopChar() >= fullContent.length - 1 },
+        PageUp: { fn: prevPage, atLimit: () => currentPage <= 1 },
+        PageDown: { fn: nextPage, atLimit: () => currentPage >= totalPages },
+      };
+      let navRepeatTimer = null, navRepeatInterval = null;
+      function stopNavRepeat() {
+        if (navRepeatTimer) { clearTimeout(navRepeatTimer); navRepeatTimer = null; }
+        if (navRepeatInterval) { clearInterval(navRepeatInterval); navRepeatInterval = null; }
+      }
+      function startNavRepeat(key) {
+        stopNavRepeat();
+        const action = NAV_KEYS[key];
+        if (!action || !fullContent) return;
+        action.fn(); // 初按立即执行一次
+        if (action.atLimit()) return;
+        navRepeatTimer = setTimeout(() => {
+          navRepeatInterval = setInterval(() => {
+            if (action.atLimit()) { stopNavRepeat(); return; }
+            action.fn();
+          }, 90);
+        }, 450);
       }
 
       // 事件监听
@@ -1776,14 +1858,24 @@
           return;
         }
         if (inInput) return; // 输入框里不触发翻页
-        if (e.key === 'ArrowRight' || e.key === ' ') {
+        if (e.key === ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) {
           e.preventDefault();
           nextPage();
-        } else if (e.key === 'ArrowLeft') {
+          return;
+        }
+        if (NAV_KEYS[e.key]) {
           e.preventDefault();
-          prevPage();
+          // 系统自动重复的 keydown 直接忽略，统一由 startNavRepeat 的定时器处理
+          if (!e.repeat) startNavRepeat(e.key);
+          return;
         }
       });
+
+      // 松开方向键 / 窗口失焦时停止长按重复
+      document.addEventListener('keyup', (e) => {
+        if (NAV_KEYS[e.key]) stopNavRepeat();
+      });
+      window.addEventListener('blur', stopNavRepeat);
 
       // 初始化加载
       loadBook();
