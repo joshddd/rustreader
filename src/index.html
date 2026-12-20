@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Reader - 读书软件</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      color: #333;
+      min-height: 100vh;
+      padding: 40px;
+    }
+    .container {
+      max-width: 900px;
+      margin: 0 auto;
+      background: #fff;
+      border-radius: 16px;
+      padding: 32px;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+    }
+    .header h1 { font-size: 36px; color: #667eea; margin-bottom: 8px; }
+    .subtitle { color: #888; margin-bottom: 24px; }
+    .toolbar { display: flex; gap: 12px; margin-bottom: 24px; flex-wrap: wrap; }
+    .btn {
+      padding: 12px 20px;
+      border: none;
+      border-radius: 8px;
+      background: #eee;
+      color: #333;
+      font-size: 15px;
+      cursor: pointer;
+      transition: transform 0.1s, background 0.2s;
+    }
+    .btn:hover { transform: translateY(-2px); }
+    .btn-primary { background: #667eea; color: #fff; }
+    .book-list-container h2 { font-size: 20px; margin-bottom: 16px; border-bottom: 2px solid #667eea; padding-bottom: 8px; }
+    .book-list { min-height: 200px; }
+    .empty-state { color: #aaa; text-align: center; padding: 60px 20px; font-size: 16px; }
+    .book-item {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 16px;
+      border: 1px solid #eee;
+      border-radius: 10px;
+      margin-bottom: 12px;
+    }
+    .book-cover { width: 60px; height: 80px; background: #f0f0f0; border-radius: 6px; display: flex; align-items: center; justify-content: center; font-size: 32px; flex-shrink: 0; overflow: hidden; }
+    .book-cover img { width: 100%; height: 100%; object-fit: cover; }
+    .book-info { flex: 1; min-width: 0; }
+    .book-title { font-size: 17px; margin-bottom: 4px; }
+    .book-author { color: #888; font-size: 13px; margin-bottom: 8px; }
+    .book-meta { display: flex; gap: 12px; font-size: 12px; color: #999; }
+    .book-format { background: #667eea; color: #fff; padding: 2px 8px; border-radius: 4px; }
+    .book-progress { margin-top: 8px; height: 4px; background: #eee; border-radius: 2px; }
+    .progress-bar { height: 100%; background: #667eea; border-radius: 2px; }
+    .book-actions { display: flex; gap: 8px; }
+    .btn-icon { padding: 8px 12px; border: none; background: #f5f5f5; border-radius: 6px; cursor: pointer; font-size: 18px; }
+    .btn-icon:hover { background: #667eea; }
+    .status-bar { display: flex; justify-content: space-between; margin-top: 24px; padding-top: 16px; border-top: 1px solid #eee; color: #888; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <h1>📚 Reader</h1>
+      <p class="subtitle">基于 Rust + Tauri 的现代化读书软件</p>
+    </header>
+
+    <div class="toolbar">
+      <button id="btn-import" class="btn btn-primary">📂 导入书籍</button>
+      <button id="btn-import-dir" class="btn">📁 导入目录</button>
+      <button id="btn-refresh" class="btn">🔄 刷新列表</button>
+    </div>
+
+    <div class="book-list-container">
+      <h2>我的书架</h2>
+      <div id="book-list" class="book-list">
+        <p class="empty-state">暂无书籍，点击上方按钮导入</p>
+      </div>
+    </div>
+
+    <div class="status-bar">
+      <span id="status-text">就绪</span>
+      <span id="book-count">0 本书</span>
+    </div>
+  </div>
+
+  <script>
+    // 普通 script（非 module），避免模块加载问题
+    (function () {
+      var bookListEl = document.getElementById('book-list');
+      var statusTextEl = document.getElementById('status-text');
+      var bookCountEl = document.getElementById('book-count');
+      var btnImport = document.getElementById('btn-import');
+      var btnImportDir = document.getElementById('btn-import-dir');
+      var btnRefresh = document.getElementById('btn-refresh');
+
+      function updateStatus(message) {
+        statusTextEl.textContent = message;
+        console.log('[Reader]', message);
+      }
+
+      function updateBookCount(count) {
+        bookCountEl.textContent = count + ' 本书';
+      }
+
+      function renderBooks(books) {
+        if (!books || books.length === 0) {
+          bookListEl.innerHTML = '<p class="empty-state">暂无书籍，点击上方按钮导入</p>';
+          updateBookCount(0);
+          return;
+        }
+        bookListEl.innerHTML = books.map(function (book) {
+          var cover = book.cover_path
+            ? '<img src="' + book.cover_path + '" alt="' + book.title + '">'
+            : '<div class="placeholder">📖</div>';
+          return '<div class="book-item" data-book-id="' + book.id + '">' +
+            '<div class="book-cover">' + cover + '</div>' +
+            '<div class="book-info">' +
+              '<h3 class="book-title">' + book.title + '</h3>' +
+              '<p class="book-author">' + (book.author || '未知作者') + '</p>' +
+              '<div class="book-meta">' +
+                '<span class="book-format">' + book.file_format + '</span>' +
+                '<span class="book-size">' + (book.file_size / 1024 / 1024).toFixed(2) + ' MB</span>' +
+              '</div>' +
+              '<div class="book-progress"><div class="progress-bar" style="width: ' + (book.reading_progress * 100) + '%"></div></div>' +
+            '</div>' +
+            '<div class="book-actions">' +
+              '<button class="btn-icon btn-read" data-book-id="' + book.id + '" data-file-path="' + book.file_path + '" data-title="' + book.title + '" title="阅读">▶️</button>' +
+              '<button class="btn-icon" title="书签">🔖</button>' +
+            '</div>' +
+          '</div>';
+        }).join('');
+
+        document.querySelectorAll('.btn-read').forEach(function (btn) {
+          btn.addEventListener('click', function (e) {
+            var params = new URLSearchParams({
+              bookId: e.target.dataset.bookId,
+              filePath: e.target.dataset.filePath,
+              title: e.target.dataset.title
+            });
+            window.location.href = 'reader.html?' + params.toString();
+          });
+        });
+        updateBookCount(books.length);
+      }
+
+      function getTauri() {
+        return window.__TAURI__ || null;
+      }
+
+      async function loadBooks() {
+        var t = getTauri();
+        if (!t || !t.core) {
+          updateStatus('浏览器模式：跳过书籍加载');
+          return;
+        }
+        try {
+          updateStatus('加载书籍列表中...');
+          var books = await t.core.invoke('get_all_books');
+          renderBooks(books);
+          updateStatus('已加载 ' + books.length + ' 本书籍');
+        } catch (error) {
+          updateStatus('加载失败: ' + error);
+          console.error(error);
+        }
+      }
+
+      async function importBook() {
+        var t = getTauri();
+        if (!t || !t.dialog || !t.core) { updateStatus('导入功能不可用'); return; }
+        try {
+          var selected = await t.dialog.open({
+            multiple: false,
+            filters: [{ name: '电子书', extensions: ['txt', 'epub', 'mobi', 'pdf'] }]
+          });
+          if (selected) {
+            updateStatus('正在导入: ' + selected);
+            var book = await t.core.invoke('import_book', { filePath: selected });
+            updateStatus('导入成功: ' + book.title);
+            await loadBooks();
+          }
+        } catch (error) {
+          updateStatus('导入失败: ' + error);
+          console.error(error);
+        }
+      }
+
+      async function importDirectory() {
+        var t = getTauri();
+        if (!t || !t.dialog || !t.core) { updateStatus('导入功能不可用'); return; }
+        try {
+          var selected = await t.dialog.open({ directory: true, multiple: false });
+          if (selected) {
+            updateStatus('正在导入目录: ' + selected);
+            var books = await t.core.invoke('import_directory', { dirPath: selected });
+            updateStatus('导入成功: ' + books.length + ' 本书籍');
+            await loadBooks();
+          }
+        } catch (error) {
+          updateStatus('导入失败: ' + error);
+          console.error(error);
+        }
+      }
+
+      btnImport.addEventListener('click', importBook);
+      btnImportDir.addEventListener('click', importDirectory);
+      btnRefresh.addEventListener('click', loadBooks);
+
+      // 页面已渲染，异步加载书籍数据
+      updateStatus('就绪');
+      loadBooks();
+
+      // 自动恢复上次阅读：若上次关闭时正在阅读某本书，直接跳回该书的阅读位置。
+      // 不在前端用 fs.stat 预校验（其作用域默认不含外部磁盘），文件不存在时阅读页会报错提示。
+      (async function restoreLastReading() {
+        var t = getTauri();
+        if (!t || !t.core) return;
+        try {
+          var last = await t.core.invoke('get_last_reading');
+          if (!last || !last.filePath) return;
+          var params = new URLSearchParams();
+          if (last.bookId) params.set('bookId', last.bookId);
+          params.set('filePath', last.filePath);
+          params.set('title', last.title || '');
+          params.set('restorePos', String(last.position || '0'));
+          params.set('restorePage', String(last.page || 1));
+          window.location.href = 'reader.html?' + params.toString();
+        } catch (error) {
+          // 没有上次阅读记录或读取失败时正常停留在书架
+        }
+      })();
+    })();
+  </script>
+</body>
+</html>

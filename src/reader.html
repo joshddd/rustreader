@@ -1,0 +1,1801 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="stylesheet" href="reader.css" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Reader - 阅读模式</title>
+  </head>
+
+  <body>
+    <div class="reader-container">
+      <!-- 顶部工具栏 -->
+      <header class="reader-header" id="header">
+        <button class="btn-back" id="btn-back">← 返回书架</button>
+        <button class="btn-icon btn-tree-toggle" id="btn-tree-toggle" title="收起目录树">«</button>
+        <h1 class="book-title" id="book-title">加载中...</h1>
+        <div class="header-actions">
+          <button class="btn-icon" id="btn-search" title="查找 (Ctrl+F)">🔍</button>
+          <button class="btn-icon btn-bookmark-add" id="btn-bookmark" title="添加书签">🔖</button>
+          <button class="btn-icon btn-bookmark-list" id="btn-bookmark-list" title="查看书签">🔖</button>
+          <button class="btn-icon" id="btn-settings" title="阅读设置">⚙️</button>
+        </div>
+      </header>
+
+      <!-- 查找浮层（点放大镜或 Ctrl+F 打开） -->
+      <div class="search-panel" id="search-panel" style="display: none;">
+        <input type="text" class="search-input" id="search-input" placeholder="输入要查找的内容..." />
+        <span class="search-count" id="search-count"></span>
+        <button class="btn-search-prev" id="btn-search-prev" title="上一个 (Shift+F3)">⬆ 上一个</button>
+        <button class="btn-search-next" id="btn-search-next" title="下一个 (F3)">下一个 ⬇</button>
+        <button class="btn-close-search" id="btn-close-search" title="关闭 (Esc)">✕</button>
+      </div>
+
+      <!-- 书签列表面板（点击橘色图标弹出） -->
+      <div class="bookmark-panel" id="bookmark-panel" style="display: none;">
+        <div class="bookmark-panel-content">
+          <div class="bookmark-panel-header">
+            <span>🔖 书签列表</span>
+            <button class="btn-close-bookmarks" id="btn-close-bookmarks" title="关闭">✕</button>
+          </div>
+          <div class="bookmark-list" id="bookmark-list"></div>
+        </div>
+      </div>
+
+      <!-- 书签右键菜单 -->
+      <div class="bookmark-context-menu" id="bookmark-context-menu" style="display: none;">
+        <div class="bookmark-context-item" id="bookmark-ctx-delete">🗑 删除书签</div>
+      </div>
+
+      <!-- 布局主体：左侧文件树 + 右侧正文 -->
+      <div class="reader-body">
+      <!-- 左侧文件树侧边栏：上部目录结构，下部当前目录文件列表 -->
+      <aside class="file-tree-panel" id="file-tree-panel">
+        <div class="file-tree-header">
+          <span>📂 文件树</span>
+          <button class="btn-tree-action" id="btn-browse-dir" title="选择目录">📁</button>
+        </div>
+        <input type="text" class="file-tree-search" id="file-tree-search" placeholder="🔍 搜索文件名..." />
+
+        <!-- 上区：目录结构树（只显示目录，点击目录切换下区内容） -->
+        <div class="tree-zone tree-zone-top">
+          <div class="tree-zone-title">目录结构</div>
+          <div class="file-tree-root" id="file-tree-root"></div>
+        </div>
+
+        <!-- 分隔条：可拖动调整上下区比例 -->
+        <div class="tree-splitter" id="tree-splitter" title="拖动调整上下区域高度"></div>
+
+        <!-- 下区：当前目录包含的文件列表（顶部显示当前目录路径） -->
+        <div class="tree-zone tree-zone-bottom">
+          <div class="tree-zone-title" id="tree-current-dir">当前目录</div>
+          <div class="file-list" id="file-list"></div>
+        </div>
+
+        <div class="file-tree-empty" id="file-tree-empty">
+          点击右上角 📁 选择一个目录<br />浏览其中的电子书
+        </div>
+        <div class="file-tree-status" id="file-tree-status"></div>
+      </aside>
+
+      <div class="file-tree-resizer" id="file-tree-resizer" title="拖动调整侧边栏宽度"></div>
+
+      <!-- 阅读内容区 -->
+      <main class="reader-content" id="content">
+        <div class="loading" id="loading">
+          <div class="spinner"></div>
+          <p>正在加载书籍内容...</p>
+        </div>
+        <div class="text-content" id="text-content" style="display: none;"></div>
+      </main>
+
+      <!-- 右侧自定义滚动条：按全书百分比拖动，和底部进度条同一套逻辑 -->
+      <div class="custom-scrollbar" id="custom-scrollbar" title="拖动调整阅读位置">
+        <div class="custom-scrollbar-thumb" id="custom-scrollbar-thumb"></div>
+      </div>
+      </div><!-- /reader-body -->
+
+      <!-- 底部控制栏（在布局主体之外，横跨整个窗口底部） -->
+      <footer class="reader-footer" id="footer">
+        <div class="page-controls">
+          <button class="btn-page" id="btn-prev">上一页</button>
+          <span class="page-info" id="page-info">第 1 / ? 页</span>
+          <button class="btn-page" id="btn-next">下一页</button>
+        </div>
+        <div class="encoding-info" id="encoding-info" title="当前文本编码">编码: 检测中...</div>
+      </footer>
+
+      <!-- 设置面板 -->
+      <div class="settings-panel" id="settings-panel" style="display: none;">
+        <div class="settings-content">
+          <div class="settings-scroll">
+          <h3 class="settings-title">阅读设置</h3>
+          <div class="settings-grid">
+
+          <div class="setting-group">
+            <label>字体</label>
+            <div class="font-list" id="font-list">
+              <button class="font-card" data-font="serif" type="button" style="font-family:'SimSun','NSimSun','宋体',serif"><span class="font-card-preview">Aa</span><span class="font-card-name">宋体</span></button>
+              <button class="font-card" data-font="sans" type="button" style="font-family:'Microsoft YaHei','微软雅黑','PingFang SC',sans-serif"><span class="font-card-preview">Aa</span><span class="font-card-name">黑体</span></button>
+              <button class="font-card" data-font="kai" type="button" style="font-family:'KaiTi','STKaiti','楷体',serif"><span class="font-card-preview">Aa</span><span class="font-card-name">楷体</span></button>
+              <button class="font-card" data-font="hei" type="button" style="font-family:'FangSong','仿宋',serif"><span class="font-card-preview">Aa</span><span class="font-card-name">仿宋</span></button>
+              <button class="font-card" data-font="mono" type="button" style="font-family:Consolas,'Courier New',monospace"><span class="font-card-preview">Aa</span><span class="font-card-name">等宽</span></button>
+            </div>
+            <div class="bold-toggle-row">
+              <button class="btn-small bold-toggle" id="btn-bold-toggle" type="button" title="正文加粗">粗体 <b>B</b></button>
+              <span class="bold-toggle-hint">点击切换正文加粗</span>
+            </div>
+          </div>
+
+          <div class="setting-group">
+            <label>字体大小</label>
+            <div class="font-size-control">
+              <button class="btn-small" id="btn-font-decrease">A-</button>
+              <span id="font-size-value">16px</span>
+              <button class="btn-small" id="btn-font-increase">A+</button>
+            </div>
+          </div>
+
+          <div class="setting-group">
+            <label>行距</label>
+            <input type="range" id="line-height" min="1.2" max="2.5" step="0.1" value="1.8">
+          </div>
+
+          <div class="setting-group">
+            <label>文字颜色</label>
+            <div class="color-picker-row">
+              <button type="button" class="color-swatch" id="text-color-swatch" style="background:#333333" title="点击打开颜色选择器"></button>
+              <span class="color-picker-value" id="text-color-value">#333333</span>
+            </div>
+          </div>
+
+          <div class="setting-group">
+            <label>背景颜色</label>
+            <div class="color-picker-row">
+              <button type="button" class="color-swatch" id="bg-color-swatch" style="background:#ffffff" title="点击打开颜色选择器"></button>
+              <span class="color-picker-value" id="bg-color-value">#ffffff</span>
+            </div>
+          </div>
+
+          <div class="setting-group setting-group-wide">
+            <label>配色方案</label>
+            <div class="scheme-grid" id="scheme-grid">
+              <button class="scheme-card" data-scheme="light" type="button">
+                <span class="scheme-swatches"><i style="background:#ffffff"></i><i style="background:#333333"></i></span>
+                <span class="scheme-name">日间</span>
+              </button>
+              <button class="scheme-card" data-scheme="sepia" type="button">
+                <span class="scheme-swatches"><i style="background:#f4ecd8"></i><i style="background:#5b4636"></i></span>
+                <span class="scheme-name">护眼</span>
+              </button>
+              <button class="scheme-card" data-scheme="dark" type="button">
+                <span class="scheme-swatches"><i style="background:#1a1a1a"></i><i style="background:#e0e0e0"></i></span>
+                <span class="scheme-name">夜间</span>
+              </button>
+              <button class="scheme-card" data-scheme="morandi" type="button">
+                <span class="scheme-swatches"><i style="background:#d8cfc4"></i><i style="background:#6b5d54"></i></span>
+                <span class="scheme-name">莫兰迪</span>
+              </button>
+              <button class="scheme-card" data-scheme="fresh" type="button">
+                <span class="scheme-swatches"><i style="background:#eef7f4"></i><i style="background:#2f6f5e"></i></span>
+                <span class="scheme-name">清爽</span>
+              </button>
+              <button class="scheme-card" data-scheme="macaron" type="button">
+                <span class="scheme-swatches"><i style="background:#fdf0f3"></i><i style="background:#b76e79"></i></span>
+                <span class="scheme-name">马卡龙</span>
+              </button>
+              <button class="scheme-card" data-scheme="neutral" type="button">
+                <span class="scheme-swatches"><i style="background:#f2f1ed"></i><i style="background:#44443f"></i></span>
+                <span class="scheme-name">中性灰</span>
+              </button>
+              <button class="scheme-card" data-scheme="mist" type="button">
+                <span class="scheme-swatches"><i style="background:#e8eef2"></i><i style="background:#3d5566"></i></span>
+                <span class="scheme-name">雾蓝</span>
+              </button>
+              <button class="scheme-card" data-scheme="cream" type="button">
+                <span class="scheme-swatches"><i style="background:#faf3e3"></i><i style="background:#7a5c3e"></i></span>
+                <span class="scheme-name">奶油</span>
+              </button>
+              <button class="scheme-card" data-scheme="night-blue" type="button">
+                <span class="scheme-swatches"><i style="background:#101820"></i><i style="background:#c9d8e8"></i></span>
+                <span class="scheme-name">深夜蓝</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="setting-group setting-group-wide">
+            <label for="encoding-select">文本编码（乱码时手动切换）</label>
+            <select id="encoding-select" class="encoding-select">
+              <option value="auto">自动检测</option>
+              <option value="gb18030">GB18030 / GBK（简体中文）</option>
+              <option value="utf-8">UTF-8</option>
+              <option value="big5">Big5（繁体中文）</option>
+              <option value="shift-jis">Shift-JIS（日文）</option>
+              <option value="utf-16">UTF-16 LE</option>
+            </select>
+          </div>
+
+          </div><!-- /settings-grid -->
+          </div><!-- /settings-scroll -->
+          <button class="btn-close" id="btn-close-settings">关闭</button>
+        </div>
+      </div>
+
+      <!-- 自研色彩方块面板：色相条 + 饱和度/亮度平面 + 预设色，替代原生 color 输入框 -->
+      <div class="color-popover" id="color-popover" style="display: none;">
+        <div class="color-popover-header">
+          <span id="color-popover-title">选择颜色</span>
+          <button type="button" class="btn-small" id="color-popover-close">✕</button>
+        </div>
+        <div class="color-plane" id="color-plane">
+          <div class="color-plane-cursor" id="color-plane-cursor"></div>
+        </div>
+        <div class="color-hue-row">
+          <div class="color-hue" id="color-hue"><div class="color-hue-cursor" id="color-hue-cursor"></div></div>
+          <span class="color-hex-input-wrap">
+            <input type="text" class="color-hex-input" id="color-hex-input" value="#333333" maxlength="7" spellcheck="false" />
+          </span>
+        </div>
+        <div class="color-presets" id="color-presets"></div>
+        <div class="color-popover-actions">
+          <button type="button" class="btn-small" id="color-popover-cancel">取消</button>
+          <button type="button" class="btn-small color-popover-ok" id="color-popover-ok">确定</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module">
+      const { invoke } = window.__TAURI__.core;
+      
+      // 从 URL 参数获取书籍信息
+      const urlParams = new URLSearchParams(window.location.search);
+      const bookId = urlParams.get('bookId');
+      const filePath = urlParams.get('filePath');
+      const bookTitle = urlParams.get('title') || '未知书籍';
+      // 上次关闭时的阅读位置（从书架自动恢复时传入）：字符位置 + 页码
+      const restorePos = parseInt(urlParams.get('restorePos') || '', 10);
+      const restorePage = parseInt(urlParams.get('restorePage') || '', 10);
+
+      // DOM 元素
+      const bookTitleEl = document.getElementById('book-title');
+      const loadingEl = document.getElementById('loading');
+      const textContentEl = document.getElementById('text-content');
+      const pageInfo = document.getElementById('page-info');
+      const customScrollbar = document.getElementById('custom-scrollbar');
+      const customScrollbarThumb = document.getElementById('custom-scrollbar-thumb');
+      const btnBack = document.getElementById('btn-back');
+      const btnBookmark = document.getElementById('btn-bookmark');
+      const btnSettings = document.getElementById('btn-settings');
+      const settingsPanel = document.getElementById('settings-panel');
+      const btnCloseSettings = document.getElementById('btn-close-settings');
+      const encodingInfo = document.getElementById('encoding-info');
+      const encodingSelect = document.getElementById('encoding-select');
+
+      // 状态
+      const CHARS_PER_PAGE = 2000;      // 每页字数（页码/进度以此为单位）
+      const WINDOW_PAGES = 5;           // DOM 滚动窗口：前后各 2 页，共 5 页（约 10000 字）
+      let fullContent = '';             // 全文保存在内存中，DOM 只渲染当前窗口
+      let fullContentNorm = '';         // 简繁归一化后的全文（与 fullContent 等长，用于简繁统一搜索）
+      let currentPage = 1;              // 当前阅读页（以 CHARS_PER_PAGE 切分）
+      let totalPages = 1;
+      let windowStartPage = 1;          // 当前 DOM 窗口的第一页
+      let fontSize = 16;
+      let lineHeight = 1.8;
+      let currentEncoding = 'auto';
+      let syncingScroll = false;        // 抑制渲染后滚动事件的回环
+
+      // 初始化
+      bookTitleEl.textContent = bookTitle;
+
+      /* ================= 文件树 ================= */
+      const fileTreePanel = document.getElementById('file-tree-panel');
+      const fileTreeRoot = document.getElementById('file-tree-root');
+      const fileListEl = document.getElementById('file-list');
+      const fileTreeEmpty = document.getElementById('file-tree-empty');
+      const fileTreeStatus = document.getElementById('file-tree-status');
+      const fileTreeSearch = document.getElementById('file-tree-search');
+      const btnBrowseDir = document.getElementById('btn-browse-dir');
+      const resizer = document.getElementById('file-tree-resizer');
+      const treeSplitter = document.getElementById('tree-splitter');
+      const treeZoneTop = document.querySelector('.tree-zone-top');
+      const treeZoneBottom = document.querySelector('.tree-zone-bottom');
+      const treeCurrentDirEl = document.getElementById('tree-current-dir');
+
+      let fileTreeData = null;       // 当前扫描结果（节点数组）
+      let currentTreeDir = '';       // 当前浏览的根目录
+      let currentDirPath = '';       // 下区当前显示的目录 path（'' 表示根目录本身）
+      let treeExpanded = new Set();  // 已展开目录的 path 集合
+      let treeSearchKeyword = '';
+
+      /* ---------- 文件树状态持久化（跨“打开新文件”保留当前目录/展开状态） ---------- */
+      const FT_DIR_KEY = 'reader.fileTree.dir';
+      const FT_EXPANDED_KEY = 'reader.fileTree.expanded';
+      const FT_WIDTH_KEY = 'reader.fileTree.width';
+      const FT_CUR_DIR_KEY = 'reader.fileTree.currentDir';
+      const FT_TOP_RATIO_KEY = 'reader.fileTree.topRatio';
+      const FT_COLLAPSED_KEY = 'reader.fileTree.collapsed';
+
+      function saveTreeState() {
+        try {
+          if (currentTreeDir) localStorage.setItem(FT_DIR_KEY, currentTreeDir);
+          localStorage.setItem(FT_EXPANDED_KEY, JSON.stringify(Array.from(treeExpanded)));
+          if (currentDirPath) localStorage.setItem(FT_CUR_DIR_KEY, currentDirPath);
+        } catch (e) { /* 存储不可用时忽略 */ }
+      }
+
+      function loadTreeState() {
+        try {
+          const dir = localStorage.getItem(FT_DIR_KEY);
+          const exp = localStorage.getItem(FT_EXPANDED_KEY);
+          const cur = localStorage.getItem(FT_CUR_DIR_KEY);
+          return {
+            dir: dir || '',
+            expanded: exp ? new Set(JSON.parse(exp)) : new Set(),
+            currentDir: cur || ''
+          };
+        } catch (e) {
+          return { dir: '', expanded: new Set(), currentDir: '' };
+        }
+      }
+
+      // 恢复上次侧边栏宽度
+      try {
+        const savedW = parseInt(localStorage.getItem(FT_WIDTH_KEY), 10);
+        if (savedW >= 200 && savedW <= 480) fileTreePanel.style.width = savedW + 'px';
+      } catch (e) { /* ignore */ }
+
+      /* ---------- 隐藏 / 展开整个左侧目录树（上下两个区域一并隐藏） ---------- */
+      const readerBody = document.querySelector('.reader-body');
+      const btnTreeToggle = document.getElementById('btn-tree-toggle');
+
+      function setTreeCollapsed(collapsed) {
+        readerBody.classList.toggle('tree-collapsed', collapsed);
+        btnTreeToggle.textContent = collapsed ? '»' : '«';
+        btnTreeToggle.title = collapsed ? '展开目录树' : '收起目录树';
+        try { localStorage.setItem(FT_COLLAPSED_KEY, collapsed ? '1' : '0'); } catch (e) { /* ignore */ }
+      }
+
+      btnTreeToggle.addEventListener('click', () => {
+        setTreeCollapsed(!readerBody.classList.contains('tree-collapsed'));
+      });
+
+      // 恢复上次的收起状态
+      try {
+        if (localStorage.getItem(FT_COLLAPSED_KEY) === '1') setTreeCollapsed(true);
+      } catch (e) { /* ignore */ }
+
+      // 拖拽调整侧边栏宽度
+      resizer.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        const startX = e.clientX;
+        const startW = fileTreePanel.offsetWidth;
+        function onMove(ev) {
+          const w = Math.min(480, Math.max(200, startW + ev.clientX - startX));
+          fileTreePanel.style.width = w + 'px';
+        }
+        function onUp() {
+          document.removeEventListener('mousemove', onMove);
+          document.removeEventListener('mouseup', onUp);
+          try { localStorage.setItem(FT_WIDTH_KEY, String(fileTreePanel.offsetWidth)); } catch (e) { /* ignore */ }
+        }
+        document.addEventListener('mousemove', onMove);
+        document.addEventListener('mouseup', onUp);
+      });
+
+      // 恢复上次上下区比例（上区占侧边栏内容的比例，0.2~0.8）
+      function applyTreeRatio(ratio) {
+        if (!ratio || ratio < 0.2 || ratio > 0.8) return;
+        treeZoneTop.style.flex = '0 0 ' + (ratio * 100) + '%';
+        treeZoneBottom.style.flex = '1 1 auto';
+      }
+      try {
+        applyTreeRatio(parseFloat(localStorage.getItem(FT_TOP_RATIO_KEY)));
+      } catch (e) { /* ignore */ }
+
+      // 拖动上下分隔条调整比例
+      treeSplitter.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        const startY = e.clientY;
+        const panelH = fileTreePanel.offsetHeight;
+        function onMove(ev) {
+          const ratio = (treeZoneTop.offsetTop + (ev.clientY - startY)) / panelH;
+          applyTreeRatio(Math.min(0.8, Math.max(0.2, ratio)));
+        }
+        function onUp() {
+          document.removeEventListener('mousemove', onMove);
+          document.removeEventListener('mouseup', onUp);
+          try {
+            localStorage.setItem(FT_TOP_RATIO_KEY, String(treeZoneTop.offsetHeight / fileTreePanel.offsetHeight));
+          } catch (e) { /* ignore */ }
+        }
+        document.addEventListener('mousemove', onMove);
+        document.addEventListener('mouseup', onUp);
+      });
+
+      // 浏览目录
+      btnBrowseDir.addEventListener('click', async () => {
+        const t = window.__TAURI__;
+        if (!t || !t.dialog || !t.core) { fileTreeStatus.textContent = '文件浏览不可用'; return; }
+        try {
+          const selected = await t.dialog.open({ directory: true, multiple: false });
+          if (selected) {
+            await loadFileTree(selected);
+          }
+        } catch (error) {
+          fileTreeStatus.textContent = '选择目录失败: ' + error;
+        }
+      });
+
+      // 扫描并渲染文件树
+      // restoreExpanded: 恢复上次的展开集合；否则默认展开根目录
+      async function loadFileTree(dir, restoreExpanded) {
+        currentTreeDir = dir;
+        if (!restoreExpanded) {
+          treeExpanded = new Set([dir]);
+        } else if (!treeExpanded.has(dir)) {
+          treeExpanded.add(dir);
+        }
+        fileTreeEmpty.style.display = 'none';
+        fileTreeStatus.textContent = '正在扫描目录...';
+        fileTreeRoot.innerHTML = '';
+        try {
+          fileTreeData = await invoke('scan_directory', { dirPath: dir });
+          if (!fileTreeData || fileTreeData.length === 0) {
+            fileTreeEmpty.style.display = 'block';
+            fileTreeEmpty.textContent = '该目录下没有支持的电子书文件（txt / epub / mobi / pdf）';
+            fileTreeStatus.textContent = '';
+            return;
+          }
+          // 恢复上次下区显示的目录（若仍在扫描结果中），否则显示根目录
+          if (currentDirPath === currentTreeDir) currentDirPath = ''; // 根目录用空字符串表示
+          if (currentDirPath && !findNodeByPath(fileTreeData, currentDirPath)) {
+            currentDirPath = '';
+          }
+          renderFileTree();
+          renderFileList();
+          fileTreeStatus.textContent = '已加载 ' + countFiles(fileTreeData) + ' 个文件';
+          saveTreeState();
+        } catch (error) {
+          fileTreeEmpty.style.display = 'block';
+          fileTreeEmpty.textContent = '扫描失败: ' + error;
+          fileTreeStatus.textContent = '';
+        }
+      }
+
+      // 在扫描结果树里按 path 查找节点
+      function findNodeByPath(nodes, path) {
+        for (const node of nodes || []) {
+          if (node.path === path) return node;
+          if (node.is_dir) {
+            const hit = findNodeByPath(node.children || [], path);
+            if (hit) return hit;
+          }
+        }
+        return null;
+      }
+
+      // 取当前下区目录的子项（根目录时取顶层节点）
+      function getCurrentDirChildren() {
+        if (!fileTreeData) return [];
+        if (!currentDirPath) return fileTreeData;
+        const node = findNodeByPath(fileTreeData, currentDirPath);
+        return node ? (node.children || []) : [];
+      }
+
+      function countFiles(nodes) {
+        let n = 0;
+        for (const node of nodes) {
+          if (node.is_dir) { n += countFiles(node.children || []); }
+          else { n += 1; }
+        }
+        return n;
+      }
+
+      // 按搜索关键词过滤树
+      function filterNodes(nodes) {
+        if (!treeSearchKeyword) return nodes;
+        const kw = treeSearchKeyword.toLowerCase();
+        const out = [];
+        for (const node of nodes) {
+          if (node.is_dir) {
+            const children = filterNodes(node.children || []);
+            if (children.length > 0) {
+              out.push({ ...node, children });
+            }
+          } else if (node.name.toLowerCase().includes(kw)) {
+            out.push(node);
+          }
+        }
+        return out;
+      }
+
+      // 上区：只渲染目录结构（文件节点不进入上区）
+      function filterDirNodes(nodes) {
+        if (!treeSearchKeyword) return nodes;
+        return filterNodes(nodes).filter((n) => n.is_dir);
+      }
+
+      function renderFileTree() {
+        fileTreeRoot.innerHTML = '';
+        const nodes = filterDirNodes(fileTreeData || []);
+        for (const node of nodes) {
+          fileTreeRoot.appendChild(buildTreeNode(node, 0));
+        }
+        highlightCurrentDir();
+      }
+
+      // 返回一个容器片段：目录项本身 + （展开时）它的子目录都跟在后面，
+      // 保证父目录条目始终可见、可再次点击折叠
+      function buildTreeNode(node, depth) {
+        const frag = document.createDocumentFragment();
+        const el = document.createElement('div');
+        el.className = 'tree-node tree-dir';
+        el.style.paddingLeft = (depth * 18 + 8) + 'px';
+        el.dataset.dirPath = node.path;
+        el.title = node.path;
+        const childDirs = (node.children || []).filter((c) => c.is_dir);
+        const hasChildDirs = childDirs.length > 0;
+        const expanded = treeExpanded.has(node.path);
+        // 展开用 ▼ + 打开的文件夹图标，折叠用 ▶ + 文件夹
+        const arrow = hasChildDirs ? (expanded ? '▼' : '▶') : '·';
+        const folderIcon = expanded ? '📂' : '📁';
+        el.innerHTML = `<span class="tree-arrow">${arrow}</span><span class="tree-icon">${folderIcon}</span><span class="tree-label">${escapeHtml(node.name)}</span>`;
+        if (hasChildDirs) {
+          el.addEventListener('click', () => {
+            if (treeExpanded.has(node.path)) { treeExpanded.delete(node.path); }
+            else { treeExpanded.add(node.path); }
+            // 点击目录同时切换下区到该目录（无子目录的叶子目录也切换下区）
+            currentDirPath = node.path;
+            renderFileTree();
+            renderFileList();
+            saveTreeState();
+          });
+        } else {
+          // 叶子目录（只有文件、没有子目录）：点击切换下区
+          el.addEventListener('click', () => {
+            currentDirPath = node.path;
+            renderFileTree();
+            renderFileList();
+            saveTreeState();
+          });
+        }
+        frag.appendChild(el);
+        if (hasChildDirs && expanded) {
+          for (const child of childDirs) {
+            frag.appendChild(buildTreeNode(child, depth + 1));
+          }
+        }
+        return frag;
+      }
+
+      // 下区：渲染当前目录的子项 —— 子目录先（点开切换下区），文件在后（点开阅读）
+      function renderFileList() {
+        fileListEl.innerHTML = '';
+        if (!fileTreeData) return;
+        treeCurrentDirEl.textContent = currentDirPath
+          ? '📂 ' + currentDirPath
+          : '📂 ' + (currentTreeDir || '当前目录');
+
+        if (treeSearchKeyword) {
+          // 搜索模式：跨目录平铺显示所有命中文件（不受当前目录限制）
+          const hits = [];
+          collectFileHits(fileTreeData, treeSearchKeyword.toLowerCase(), hits);
+          if (hits.length === 0) {
+            fileListEl.innerHTML = '<div class="file-list-empty">没有匹配「' + escapeHtml(treeSearchKeyword) + '」的文件</div>';
+            return;
+          }
+          const frag = document.createDocumentFragment();
+          for (const node of hits) frag.appendChild(buildFileListItem(node));
+          fileListEl.appendChild(frag);
+          highlightCurrentFile();
+          return;
+        }
+
+        // 下区只显示当前目录本层的 txt 文件（子目录不出现在下区，只能通过上区切换）
+        const files = getCurrentDirChildren().filter((c) => !c.is_dir && c.name.toLowerCase().endsWith('.txt'));
+        if (files.length === 0) {
+          fileListEl.innerHTML = '<div class="file-list-empty">该目录下没有 txt 文件（子目录请在上方目录树中打开）</div>';
+          return;
+        }
+        const frag = document.createDocumentFragment();
+        for (const file of files) {
+          frag.appendChild(buildFileListItem(file, false));
+        }
+        fileListEl.appendChild(frag);
+        highlightCurrentFile();
+      }
+
+      // 递归收集文件名命中搜索关键词的文件节点
+      function collectFileHits(nodes, kw, out) {
+        for (const node of nodes || []) {
+          if (node.is_dir) collectFileHits(node.children || [], kw, out);
+          else if (node.name.toLowerCase().includes(kw)) out.push(node);
+        }
+      }
+
+      // 下区文件行：点击打开阅读（仅 txt 文件进入下区）
+      function buildFileListItem(node) {
+        const el = document.createElement('div');
+        el.className = 'file-list-item';
+        el.title = node.path;
+        el.dataset.filePath = node.path;
+        el.innerHTML = `<span class="tree-icon">📄</span><span class="tree-label">${escapeHtml(node.name)}</span>`;
+        el.addEventListener('click', () => openTreeFile(node));
+        return el;
+      }
+
+      function fileIcon(name) {
+        const ext = name.split('.').pop().toLowerCase();
+        return ext === 'txt' ? '📄' : ext === 'epub' ? '📕' : ext === 'mobi' ? '📗' : ext === 'pdf' ? '📕' : '📄';
+      }
+
+      function escapeHtml(s) {
+        return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      }
+
+      // 高亮上区当前目录行
+      function highlightCurrentDir() {
+        fileTreeRoot.querySelectorAll('.tree-dir').forEach((el) => {
+          el.classList.toggle('active', el.dataset.dirPath === currentDirPath);
+        });
+      }
+
+      // 高亮当前正在阅读的文件
+      function highlightCurrentFile() {
+        fileListEl.querySelectorAll('.file-list-item').forEach((el) => {
+          el.classList.toggle('active', el.dataset.filePath === filePath);
+        });
+      }
+
+      // 点击文件打开阅读（仅 txt 真正可读；epub/mobi/pdf 提示）
+      async function openTreeFile(node) {
+        const ext = node.name.split('.').pop().toLowerCase();
+        if (ext !== 'txt') {
+          alert('「' + node.name + '」为 ' + ext.toUpperCase() + ' 格式，当前版本仅支持 TXT 阅读，EPUB / MOBI / PDF 解析开发中');
+          return;
+        }
+        fileTreeStatus.textContent = '正在打开 ' + node.name + '...';
+        // 打开新文件前保存当前阅读进度（作为“上次阅读”被覆盖，下次打开新文件时恢复的是它）
+        suppressUnloadSave = true;
+        await saveReadingProgress();
+        const params = new URLSearchParams();
+        params.set('filePath', node.path);
+        params.set('title', node.name.replace(/\.[^.]+$/, ''));
+        window.location.href = 'reader.html?' + params.toString();
+      }
+
+      // 搜索过滤：上区全部展开，下区跨目录平铺命中文件
+      fileTreeSearch.addEventListener('input', () => {
+        treeSearchKeyword = fileTreeSearch.value.trim();
+        if (treeSearchKeyword) {
+          treeExpanded.clear(); // 搜索时全部展开命中结果
+          (fileTreeData || []).forEach((n) => collectDirs(n));
+        }
+        renderFileTree();
+        renderFileList();
+      });
+
+      function collectDirs(node) {
+        if (node.is_dir) {
+          treeExpanded.add(node.path);
+          (node.children || []).forEach(collectDirs);
+        }
+      }
+
+      /* =============== 文件树 END =============== */
+
+      // 智能重排：把原文里“段落内每 40 字一个硬换行”的 TXT 还原成靠容器宽度自动折行
+      // 规则：
+      //   - 统一换行符为 \n
+      //   - 行首有缩进（空格/全角空格/制表符）→ 新段落开始
+      //   - 行首无缩进 → 段内硬换行，拼到当前段落（让浏览器按窗口宽度自动折行）
+      //   - 空行 → 段落分隔
+      function reflowText(raw) {
+        const text = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+        const lines = text.split('\n');
+        const out = [];
+        let buf = '';
+        const isIndented = (l) => /^[ \t\u3000]/.test(l);
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i];
+          if (line.trim() === '') {
+            // 空行 → 段落分隔
+            if (buf) { out.push(buf); buf = ''; }
+            out.push('');
+          } else if (isIndented(line)) {
+            // 新段落（保留缩进）
+            if (buf) { out.push(buf); buf = ''; }
+            buf = line.replace(/[ \t]+$/, '');
+          } else {
+            // 段内硬换行 → 拼接到当前段落
+            buf += line.replace(/[ \t]+$/, '');
+          }
+        }
+        if (buf) out.push(buf);
+        // 折叠连续空行：多个空行只保留一个
+        const collapsed = [];
+        for (const l of out) {
+          if (l === '' && collapsed.length && collapsed[collapsed.length - 1] === '') continue;
+          collapsed.push(l);
+        }
+        return collapsed.join('\n');
+      }
+
+      /* ---------- 简繁统一搜索：繁→简 归一化 ---------- */
+      // 只做“繁体 → 简体”单向映射，搜索时把全文和搜索词都归一化到简体再比较，
+      // 这样搜简体能命中繁体、搜繁体也能命中简体。映射为 1:1 单字替换，长度不变，
+      // 因此归一化后的位置坐标与原文完全一致，可直接用于定位和高亮。
+      const T2S_MAP = (() => {
+        const pairs = [
+          ' 萬万 與与 專专 業业 叢丛 東东 絲丝 兩两 嚴严 喪丧 個个 豐丰 臨临 爲为 為为 麗丽 舉举 麼么 義义 烏乌 樂乐 喬乔 習习 鄉乡 書书 買买 亂乱 爭争 於于 虧亏 雲云 亞亚 產产 畝亩 親亲 褻亵 億亿 僅仅 僕仆 從从 侖仑 倉仓 儀仪 們们 價价 衆众 優优 夥伙 會会 傘伞 偉伟 傳传 傷伤 倫伦 僞伪 體体 餘余 傭佣 僉佥 俠侠 ',
+          ' 侶侣 僥侥 偵侦 側侧 僑侨 儈侩 儕侪 儂侬 俁俣 儔俦 儼俨 倆俩 儷俪 儉俭 債债 傾倾 僂偻 儲储 儺傩 償偿 兒儿 兌兑 黨党 蘭兰 關关 興兴 茲兹 養养 獸兽 內内 岡冈 冊册 寫写 軍军 農农 馮冯 衝冲 決决 況况 凍冻 淨净 涼凉 減减 湊凑 凜凛 幾几 鳳凤 憑凭 擊击 鑿凿 芻刍 劃划 劉刘 則则 剛刚 創创 刪删 別别 劊刽 劌刿 ',
+          ' 剄刭 劑剂 剮剐 劍剑 剝剥 劇剧 勸劝 辦办 務务 勩勚 動动 勵励 勁劲 勞劳 勢势 勳勋 勻匀 匭匦 匯汇 匱匮 區区 醫医 華华 協协 單单 賣卖 盧卢 鹵卤 臥卧 衛卫 卻却 廠厂 廳厅 曆历 歷历 厲厉 壓压 厭厌 厙厍 廁厕 廈厦 廚厨 廄厩 縣县 參参 雙双 發发 變变 敘叙 疊叠 葉叶 號号 嘆叹 嘰叽 籲吁 後后 嚇吓 呂吕 嗎吗 噸吨 ',
+          ' 聽听 啓启 啟启 吶呐 嘔呕 嘍喽 囑嘱 囉啰 嘮唠 喚唤 嘖啧 嗇啬 唧叽 團团 園园 圍围 國国 圖图 圓圆 聖圣 場场 壞坏 塊块 堅坚 壇坛 壩坝 塢坞 墳坟 墜坠 壟垄 壘垒 墾垦 壺壶 壽寿 夠够 夢梦 夾夹 奐奂 奧奥 奪夺 奮奋 獎奖 妝妆 婦妇 媽妈 嫵妩 嫗妪 媯妫 姍姗 薑姜 婁娄 婭娅 嬈娆 嬌娇 孌娈 娛娱 媧娲 嫺娴 嬋婵 媼媪 ',
+          ' 嬡嫒 嬪嫔 嬰婴 嬸婶 孫孙 學学 孿孪 寧宁 寶宝 實实 寵宠 審审 憲宪 宮宫 寬宽 賓宾 寢寝 對对 尋寻 導导 將将 爾尔 塵尘 尷尴 屍尸 盡尽 層层 屜屉 屆届 屬属 嶼屿 歲岁 豈岂 嶇岖 崗岗 嵐岚 島岛 嶺岭 嶽岳 嶠峤 嶢峣 嶄崭 嶸嵘 嵓岩 嵒岩 嵫滋 崍崃 嶁嵝 巋岿 幣币 帥帅 師师 帳帐 帶带 幀帧 幗帼 幘帻 幟帜 幬帱 幹干 ',
+          ' 並并 廣广 莊庄 慶庆 廬庐 廡庑 庫库 應应 廟庙 龐庞 廢废 廩廪 開开 異异 棄弃 張张 彌弥 彎弯 彈弹 強强 歸归 當当 錄录 彙汇 彥彦 徹彻 徑径 遠远 違违 連连 進进 運运 過过 達达 遙遥 遜逊 遞递 適适 遲迟 遼辽 邁迈 還还 這这 選选 遺遗 邊边 邏逻 遷迁 迴回 週周 階阶 陽阳 陰阴 陣阵 際际 陸陆 陳陈 險险 隨随 隱隐 ',
+          ' 隸隶 雋隽 雖虽 雛雏 雜杂 雞鸡 離离 難难 電电 霽霁 霧雾 靄霭 靂雳 靚靓 靜静 韋韦 韓韩 韻韵 頁页 頂顶 頃顷 項项 順顺 須须 頑顽 顧顾 頓顿 頒颁 頌颂 領领 頗颇 頸颈 頹颓 頻频 顆颗 題题 額额 顏颜 願愿 類类 風风 颯飒 颶飓 飄飘 飛飞 飢饥 飲饮 飯饭 飾饰 飽饱 飼饲 餅饼 餌饵 饒饶 饑饥 馬马 馭驭 馱驮 馴驯 駁驳 ',
+          ' 駐驻 駝驼 駕驾 駛驶 駟驷 駢骈 駱骆 駭骇 駿骏 騁骋 驗验 騎骑 騙骗 騷骚 驅驱 驟骤 驢驴 驥骥 髏髅 鬢鬓 魚鱼 魯鲁 鮮鲜 鯉鲤 鯨鲸 鯊鲨 鯽鲫 鳥鸟 鳩鸠 鳴鸣 鴉鸦 鴨鸭 鴻鸿 鵝鹅 鶴鹤 鷹鹰 麥麦 麵面 黃黄 黴霉 點点 黷黩 鼴鼹 齊齐 齒齿 齡龄 齣出 齦龈 齋斋 龍龙 龔龚 龜龟 龕龛 裡里 裏里 麽么 綫线 峯峰 羣群 牀床 ',
+          ' 竈灶 擧举 吿告 囘回 囬回 祕秘 寃冤 疎疏 跡迹 蹟迹 遊游 採采 埜野 凢凡 况況 愛爱 門门 時时 間间 問问 聞闻 譚谭 讓让 謝谢 說说 話话 語语 誰谁 認认 識识 誤误 課课 談谈 請请 證证 評评 講讲 論论 訴诉 試试 詩诗 詞词 訪访 許许 該该 詳详 諄谆 誄诔 詣诣 諍诤 諒谅 諗谂 諛谀 諜谍 諝谞 謅诌 諢诨 諤谔 諦谛 諮咨 ',
+          ' 諳谙 諺谚 謁谒 謂谓 謎谜 謔谑 謠谣 謐谧 謫谪 謳讴 謹谨 謾谩 譁哗 譜谱 譙谯 讕谰 讖谶 讒谗 讜谠 讞谳 顯显 頭头 巖岩 峽峡 幫帮 徵征 憶忆 懷怀 戀恋 淚泪 洶汹 滿满 瀟潇 灑洒 灣湾 濕湿 濤涛 濱滨 濺溅 滅灭 漲涨 澀涩 濁浊 濃浓 澤泽 濘泞 濟济 樓楼 權权 樹树 樣样 檔档 檢检 櫻樱 橋桥 機机 櫃柜 欄栏 標标 極极 ',
+          ' 構构 槍枪 樁桩 楓枫 楊杨 鬆松 橫横 橢椭 擔担 據据 擠挤 擺摆 擬拟 攝摄 攢攒 攤摊 攪搅 攏拢 攔拦 攜携 誦诵 誨诲 誡诫 誣诬 諱讳 諾诺 謀谋 謙谦 謬谬 讚赞 豔艳 豬猪 貓猫 貝贝 貞贞 負负 財财 貢贡 貧贫 貨货 販贩 貪贪 貫贯 責责 貯贮 貴贵 貶贬 貸贷 貼贴 賀贺 費费 貿贸 資资 賈贾 賊贼 賜赐 賞赏 賠赔 賢贤 賤贱 ',
+          ' 賦赋 質质 賬账 賭赌 賴赖 購购 賽赛 贈赠 贊赞 贏赢 車车 軋轧 軌轨 軒轩 軟软 軸轴 較较 載载 輔辅 輕轻 輛辆 輝辉 輩辈 輪轮 輸输 轉转 轟轰 辭辞 銀银 銅铜 銘铭 銷销 鋒锋 錦锦 鍵键 鍾钟 鐘钟 鎮镇 鏈链 鐵铁 鑄铸 鑒鉴 鏡镜 錯错 錢钱 鋼钢 針针 釘钉 釣钓 鉛铅 鈔钞 鈕钮 鈞钧 鈴铃 鈺钰 鉤钩 鉅钜 鉦钲 鉬钼 鉞钺 ',
+          ' 銓铨 銜衔 鋁铝 鋌铤 鋏铗 銹锈 銻锑 鋤锄 鋪铺 鋸锯 鋺镌 錘锤 錠锭 錚铮 錡锜 錨锚 錳锰 鍍镀 鎊镑 鎔熔 鎗枪 鎖锁 鎢钨 鐐镣 鐮镰 鐺铛 鑰钥 長长 閂闩 閃闪 閉闭 閏闰 閑闲 閒闲 閘闸 閣阁 閩闽 閱阅 閻阎 闆板 闊阔 闖闯 闡阐 闢辟 闔阖 闕阙 隊队 靈灵 預预 響响 聲声 斷断 腸肠 漢汉 餓饿 饞馋 餃饺 饅馒 饋馈 餞饯 ',
+          ' 餡馅 館馆 饗飨 諸诸 獨独 獲获 獻献 獵猎 獄狱 慘惨 慚惭 慟恸 憂忧 憐怜 憤愤 憫悯 懇恳 懲惩 懸悬 沖冲 潔洁 潛潜 潤润 現现 環环 璽玺 瓊琼 畢毕 疇畴 療疗 癡痴 癢痒 癱瘫 皚皑 皺皱 盞盏 監监 盤盘 眾众 睜睁 睞睐 瞼睑 矚瞩 矯矫 礦矿 碼码 磚砖 礎础 '
+
+        ].join(' ');
+        const chars = pairs.replace(/\s+/g, '');
+        const map = Object.create(null);
+        for (let i = 0; i + 1 < chars.length; i += 2) {
+          map[chars[i]] = chars[i + 1]; // 繁体 → 简体
+        }
+        return map;
+      })();
+
+      // 把字符串中的繁体字归一化为简体（逐字符替换，长度不变）
+      function normalizeTraditional(str) {
+        if (!str) return '';
+        let out = '';
+        for (let i = 0; i < str.length; i++) {
+          const ch = str[i];
+          const mapped = T2S_MAP[ch];
+          out += mapped !== undefined ? mapped : ch;
+        }
+        return out;
+      }
+
+      // 加载书籍内容
+      async function loadBook(encoding) {
+        try {
+          let result;
+          if (encoding && encoding !== 'auto') {
+            result = await invoke('read_txt_file_with_encoding', { filePath, encoding });
+          } else {
+            result = await invoke('read_txt_file', { filePath });
+          }
+
+          // 兼容旧返回格式（纯字符串）
+          const rawContent = typeof result === 'string' ? result : result.content;
+          const usedEncoding = typeof result === 'string' ? '未知' : result.encoding;
+
+          // 智能重排：原 txt 每 40 字硬换行 → 去掉段落内硬换行，按窗口宽度自动折行
+          const content = reflowText(rawContent);
+
+          fullContent = content;
+          fullContentNorm = normalizeTraditional(content); // 简繁归一化（等长，坐标一致）
+          totalPages = Math.max(1, Math.ceil(content.length / CHARS_PER_PAGE));
+          currentPage = 1;
+          windowStartPage = 1;
+
+          loadingEl.style.display = 'none';
+          textContentEl.style.display = 'block';
+          encodingInfo.textContent = '编码: ' + usedEncoding + '  ·  ' + (filePath || '');
+
+          // 有上次阅读位置则跳回该位置，否则从第 1 页顶部开始
+          if (!isNaN(restorePos) && restorePos > 0 && restorePos < content.length) {
+            goToPage(!isNaN(restorePage) && restorePage > 0 ? restorePage : Math.floor(restorePos / CHARS_PER_PAGE) + 1, restorePos);
+          } else {
+            renderWindow(windowStartPage, true);
+            updatePageInfo();
+          }
+
+        } catch (error) {
+          loadingEl.innerHTML = `<p style="color: red;">加载失败: ${error}</p>`;
+        }
+      }
+
+      /* ---------- 精确字符锚定（Range API） ---------- */
+
+      // 把全局字符位置 pos 映射到当前窗口内的局部偏移（不在窗口内返回 null）
+      function globalToLocal(pos) {
+        const start = (windowStartPage - 1) * CHARS_PER_PAGE;
+        const end = Math.min(start + WINDOW_PAGES * CHARS_PER_PAGE, fullContent.length);
+        if (pos < start || pos >= end) return null;
+        return pos - start;
+      }
+
+      // 全局字符位置 -> 像素 scrollTop（精确：Range.getClientRects() 实测）
+      function scrollTopForChar(globalPos) {
+        const local = globalToLocal(globalPos);
+        if (local === null) return null;
+        const node = textContentEl.firstChild;
+        if (!node || node.nodeType !== Node.TEXT_NODE) return null;
+        const range = document.createRange();
+        range.setStart(node, Math.min(local, node.textContent.length - 1));
+        range.collapse(true);
+        const rect = range.getClientRects()[0];
+        if (!rect) return null;
+        const container = textContentEl.parentElement;
+        const containerRect = container.getBoundingClientRect();
+        return container.scrollTop + (rect.top - containerRect.top);
+      }
+
+      // 当前视口顶部对应的全局字符位置（精确：caretRangeFromPoint 逐行二分）
+      function charAtViewportTop() {
+        const container = textContentEl.parentElement;
+        const rect = container.getBoundingClientRect();
+        const node = textContentEl.firstChild;
+        if (!node || node.nodeType !== Node.TEXT_NODE) return null;
+        const text = node.textContent;
+        // 在视口顶部 y 附近逐个探测字符边界（从左到右取第一个落入视口顶部的字符）
+        const y = rect.top + 2;
+        for (let x = rect.left + 1; x < rect.right; x += 2) {
+          let r = null;
+          try { r = document.caretRangeFromPoint(x, y); } catch (e) { r = null; }
+          if (r && r.startContainer === node) {
+            return (windowStartPage - 1) * CHARS_PER_PAGE + r.startOffset;
+          }
+        }
+        // 兜底：按比例估算（仅在探测全部失败时用）
+        const maxScroll = Math.max(1, container.scrollHeight - container.clientHeight);
+        const windowLen = Math.min(WINDOW_PAGES * CHARS_PER_PAGE, fullContent.length - (windowStartPage - 1) * CHARS_PER_PAGE);
+        return (windowStartPage - 1) * CHARS_PER_PAGE + (container.scrollTop / maxScroll) * windowLen;
+      }
+
+      // 渲染以 startPage 为起始的 WINDOW_PAGES 页窗口
+      function renderWindow(startPage, scrollToTop) {
+        windowStartPage = Math.max(1, Math.min(startPage, Math.max(1, totalPages - WINDOW_PAGES + 1)));
+        const start = (windowStartPage - 1) * CHARS_PER_PAGE;
+        const end = Math.min(start + WINDOW_PAGES * CHARS_PER_PAGE, fullContent.length);
+        syncingScroll = true;
+        textContentEl.textContent = fullContent.slice(start, end);
+        if (scrollToTop) {
+          textContentEl.parentElement.scrollTop = 0;
+        }
+        syncingScroll = false;
+      }
+
+      // 跳转到指定页：窗口内则直接滚动过去，窗口外则重渲染窗口再精确锚定
+      // targetChar 可选：精确的全局字符位置（滚动条拖动时用），否则按页首字符
+      function goToPage(page, targetChar) {
+        currentPage = Math.max(1, Math.min(page, totalPages));
+        const charPos = (typeof targetChar === 'number')
+          ? Math.max(0, Math.min(targetChar, Math.max(0, fullContent.length - 1)))
+          : (currentPage - 1) * CHARS_PER_PAGE;
+        // 目标字符所在页（保证窗口能覆盖到）
+        const pageOfChar = Math.floor(charPos / CHARS_PER_PAGE) + 1;
+        const desiredStart = Math.max(1, pageOfChar - 2);
+        const winEnd = windowStartPage + WINDOW_PAGES - 1;
+        if (pageOfChar < windowStartPage || pageOfChar > winEnd) {
+          renderWindow(desiredStart, false);
+        }
+        const target = scrollTopForChar(charPos);
+        if (target !== null) {
+          syncingScroll = true;
+          textContentEl.parentElement.scrollTop = target;
+          syncingScroll = false;
+        }
+        // 重新根据滚动位置修正页码
+        currentPage = pageOfChar;
+        updatePageInfo();
+      }
+
+      // 滚动时：根据视口顶部字符反推当前页；滚到窗口边缘时自动滑动窗口（精确锚定，无跳动）
+      let scrollTimer = null;
+      function onContentScroll() {
+        if (syncingScroll) return;
+        const container = textContentEl.parentElement;
+        const maxScroll = Math.max(1, container.scrollHeight - container.clientHeight);
+        const charPos = charAtViewportTop();
+        if (charPos !== null) {
+          const newPage = Math.max(1, Math.min(totalPages, Math.floor(charPos / CHARS_PER_PAGE) + 1));
+          if (newPage !== currentPage) {
+            currentPage = newPage;
+            updatePageInfo();
+          }
+        }
+        // 滚到窗口顶部 12% / 底部 12% 时滑动窗口（提前于触底，避免滚不到真实底部）。
+        // 滑动后新窗口的视口顶部字符在窗口中间附近，距离边缘足够远，不会立刻反向触发。
+        if (container.scrollTop < container.clientHeight * 0.12 && windowStartPage > 1) {
+          slideWindow(-1);
+        } else if (container.scrollTop > maxScroll - container.clientHeight * 0.12 && windowStartPage + WINDOW_PAGES - 1 < totalPages) {
+          slideWindow(1);
+        }
+      }
+
+      // 滑动窗口：先精确记录视口顶部字符，滑动后把同一字符精确滚回视口顶部（视觉零跳动）
+      function slideWindow(dir) {
+        const anchor = charAtViewportTop();
+        const newStart = Math.max(1, Math.min(windowStartPage + dir * Math.floor(WINDOW_PAGES / 2), Math.max(1, totalPages - WINDOW_PAGES + 1)));
+        if (newStart === windowStartPage) return;
+        windowStartPage = newStart;
+        const start = (windowStartPage - 1) * CHARS_PER_PAGE;
+        const end = Math.min(start + WINDOW_PAGES * CHARS_PER_PAGE, fullContent.length);
+        syncingScroll = true;
+        textContentEl.textContent = fullContent.slice(start, end);
+        if (anchor !== null && globalToLocal(anchor) !== null) {
+          const target = scrollTopForChar(anchor);
+          if (target !== null) {
+            textContentEl.parentElement.scrollTop = target;
+          }
+        }
+        syncingScroll = false;
+      }
+
+      // 监听正文区滚动（节流）
+      textContentEl.parentElement.addEventListener('scroll', () => {
+        if (scrollTimer) return;
+        scrollTimer = setTimeout(() => { scrollTimer = null; onContentScroll(); }, 60);
+      }, { passive: true });
+
+      // 切换编码时重新加载
+      encodingSelect.addEventListener('change', () => {
+        currentEncoding = encodingSelect.value;
+        loadBook(currentEncoding);
+      });
+
+      // 更新页面信息（并同步右侧自定义滚动条滑块位置）
+      function updatePageInfo() {
+        pageInfo.textContent = `第 ${currentPage} / ${totalPages} 页`;
+        updateCustomScrollbar();
+        scheduleProgressSave();
+      }
+
+      /* ---------- 阅读进度持久化（滚动/翻页时防抖保存，退出前保存一次） ---------- */
+      let progressSaveTimer = null;
+      function scheduleProgressSave() {
+        if (!filePath) return;
+        if (progressSaveTimer) clearTimeout(progressSaveTimer);
+        progressSaveTimer = setTimeout(saveReadingProgress, 800);
+      }
+
+      async function saveReadingProgress() {
+        if (!filePath || !fullContent) return;
+        const topChar = charAtViewportTop();
+        const pos = Math.max(0, Math.floor(topChar !== null ? topChar : (currentPage - 1) * CHARS_PER_PAGE));
+        try {
+          await invoke('save_reading_progress', {
+            bookId: bookId || '',
+            filePath: filePath,
+            title: bookTitle,
+            page: currentPage,
+            totalPages: totalPages,
+            progress: Math.max(0, Math.min(1, pos / Math.max(1, fullContent.length))),
+            position: String(pos)
+          });
+        } catch (e) { /* 进度保存失败不打断阅读 */ }
+      }
+
+      // 导航到书架/新文件时已显式保存过，beforeunload 不再重复保存（避免与清除上次会话竞态）
+      let suppressUnloadSave = false;
+      // 关闭窗口 / 返回书架前保存一次最新进度
+      window.addEventListener('beforeunload', () => {
+        if (suppressUnloadSave) return;
+        if (filePath && fullContent) {
+          const topChar = charAtViewportTop();
+          const pos = Math.max(0, Math.floor(topChar !== null ? topChar : (currentPage - 1) * CHARS_PER_PAGE));
+          try {
+            const p = invoke('save_reading_progress', {
+              bookId: bookId || '',
+              filePath: filePath,
+              title: bookTitle,
+              page: currentPage,
+              totalPages: totalPages,
+              progress: Math.max(0, Math.min(1, pos / Math.max(1, fullContent.length))),
+              position: String(pos)
+            });
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          } catch (e) { /* 忽略 */ }
+        }
+      });
+
+      /* ---------- 右侧自定义滚动条（真实字符比例，与底部进度条同一逻辑） ---------- */
+      const SCROLLBAR_THUMB_MIN = 40; // 滑块最小高度 px
+
+      // 估算"一屏可见字符数"：用 当前窗口字符数 × (视口高度 / 窗口内容总高度)
+      function visibleCharCount() {
+        const container = textContentEl.parentElement;
+        const winChars = textContentEl.textContent.length;
+        const contentH = textContentEl.scrollHeight || container.scrollHeight;
+        if (!winChars || contentH <= 0) return CHARS_PER_PAGE;
+        const ratio = container.clientHeight / contentH;
+        return Math.max(1, Math.round(winChars * Math.min(1, ratio)));
+      }
+
+      // 当前视口顶部全局字符位置（用于滚动条位置）
+      function viewportTopChar() {
+        const pos = charAtViewportTop();
+        return pos === null ? 0 : pos;
+      }
+
+      function updateCustomScrollbar() {
+        if (!customScrollbarThumb) return;
+        const trackH = customScrollbar.clientHeight;
+        if (trackH <= 0) return;
+        const total = Math.max(1, fullContent.length);
+        const visibleChars = visibleCharCount();
+        // 滑块高度 = 一屏可见字符 / 全书字符数，最小 40px
+        const ratio = Math.max(visibleChars / total, SCROLLBAR_THUMB_MIN / Math.max(1, trackH));
+        const thumbH = Math.min(trackH - 20, Math.max(SCROLLBAR_THUMB_MIN, trackH * ratio));
+        // 滑块位置 = 视口顶部字符 / (全书字符 - 一屏字符)：progress 0=开头 1=视口已到全书末尾
+        const topChar = viewportTopChar();
+        const maxTopChar = Math.max(1, total - visibleChars);
+        const progress = Math.max(0, Math.min(1, topChar / maxTopChar));
+        const maxThumbTop = Math.max(1, trackH - thumbH);
+        customScrollbarThumb.style.height = thumbH + 'px';
+        customScrollbarThumb.style.top = (progress * maxThumbTop) + 'px';
+      }
+
+      // 由滑块位置反推进度
+      function scrollbarToProgress(clientY) {
+        const trackRect = customScrollbar.getBoundingClientRect();
+        const thumbH = customScrollbarThumb.offsetHeight;
+        const usable = trackRect.height - thumbH;
+        if (usable <= 0) return 0;
+        const top = clientY - trackRect.top - thumbH / 2;
+        return Math.max(0, Math.min(1, top / usable));
+      }
+
+      let scrollbarDragging = false;
+      function onScrollbarDrag(clientY) {
+        const progress = scrollbarToProgress(clientY);
+        // 把视口顶部定位到 progress * (全书 - 一屏) 对应的字符
+        const total = Math.max(1, fullContent.length);
+        const visibleChars = visibleCharCount();
+        const targetChar = Math.round(progress * Math.max(0, total - visibleChars));
+        const page = Math.max(1, Math.floor(targetChar / CHARS_PER_PAGE) + 1);
+        goToPage(page, targetChar);
+      }
+
+      customScrollbar.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        scrollbarDragging = true;
+        onScrollbarDrag(e.clientY);
+        const onMove = (ev) => { if (scrollbarDragging) onScrollbarDrag(ev.clientY); };
+        const onUp = () => {
+          scrollbarDragging = false;
+          document.removeEventListener('mousemove', onMove);
+          document.removeEventListener('mouseup', onUp);
+        };
+        document.addEventListener('mousemove', onMove);
+        document.addEventListener('mouseup', onUp);
+      });
+
+      // 滚轮也能在滚动条上使用
+      customScrollbar.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        if (e.deltaY > 0) nextPage(); else prevPage();
+      }, { passive: false });
+
+      window.addEventListener('resize', () => {
+        // 窗口尺寸变化后每行字数变了，重新根据当前视口顶部字符同步进度
+        updateCustomScrollbar();
+      });
+
+      // 翻页
+      function nextPage() {
+        if (currentPage < totalPages) {
+          goToPage(currentPage + 1);
+        }
+      }
+
+      function prevPage() {
+        if (currentPage > 1) {
+          goToPage(currentPage - 1);
+        }
+      }
+
+      // 事件监听
+      btnBack.addEventListener('click', async () => {
+        // 返回书架：先保存一次最新进度再清除上次会话记录，
+        // 这样下次启动停留在书架，书籍卡片上的进度仍是最新值
+        suppressUnloadSave = true;
+        await saveReadingProgress();
+        try { await invoke('clear_last_reading'); } catch (e) { /* 忽略 */ }
+        window.location.href = 'index.html';
+      });
+
+      document.getElementById('btn-next').addEventListener('click', nextPage);
+      document.getElementById('btn-prev').addEventListener('click', prevPage);
+
+      btnBookmark.addEventListener('click', async () => {
+        try {
+          // 记录用户点击时的实际位置：当前视口顶部的全局字符位置
+          const topChar = charAtViewportTop();
+          const chPos = (topChar !== null && topChar >= 0) ? Math.floor(topChar) : (currentPage - 1) * CHARS_PER_PAGE;
+          // 从文件树打开的书没有 bookId，传空串让后端按 filePath 查找/登记
+          await invoke('add_bookmark', {
+            bookId: bookId || '',
+            filePath: filePath || '',
+            page: currentPage,
+            position: String(chPos),
+            note: null
+          });
+          alert('书签已添加！');
+          if (bookmarkPanel.style.display !== 'none') loadBookmarks();
+        } catch (error) {
+          alert('添加书签失败: ' + error);
+        }
+      });
+
+      /* ================= 书签列表浮窗 ================= */
+      const btnBookmarkList = document.getElementById('btn-bookmark-list');
+      const bookmarkPanel = document.getElementById('bookmark-panel');
+      const bookmarkListEl = document.getElementById('bookmark-list');
+      const btnCloseBookmarks = document.getElementById('btn-close-bookmarks');
+
+      async function loadBookmarks() {
+        bookmarkListEl.innerHTML = '<div class="bookmark-empty">加载中...</div>';
+        try {
+          const marks = await invoke('get_bookmarks', {
+            bookId: bookId || '',
+            filePath: filePath || ''
+          });
+          renderBookmarks(marks || []);
+        } catch (error) {
+          bookmarkListEl.innerHTML = `<div class="bookmark-empty">加载失败: ${escapeHtml(String(error))}</div>`;
+        }
+      }
+
+      // 取书签位置附近的文本句子；有精确字符位置 position 时优先用它
+      function bookmarkStartChar(m) {
+        const pos = m.position ? parseInt(m.position, 10) : NaN;
+        if (!isNaN(pos) && pos >= 0) return Math.min(pos, fullContent.length);
+        return Math.max(0, (m.page - 1) * CHARS_PER_PAGE);
+      }
+
+      function bookmarkSnippet(m) {
+        const start = bookmarkStartChar(m);
+        if (start >= fullContent.length) return '';
+        // 从书签位置往后取一段，去掉开头空白/换行，取第一行有效文字
+        let snippet = fullContent.slice(start, start + 160);
+        snippet = snippet.replace(/^\s+/, '');
+        const nl = snippet.indexOf('\n');
+        if (nl > 0) snippet = snippet.slice(0, nl);
+        return snippet.trim();
+      }
+
+      function renderBookmarks(marks) {
+        if (!marks.length) {
+          bookmarkListEl.innerHTML = '<div class="bookmark-empty">还没有添加书签</div>';
+          return;
+        }
+        bookmarkListEl.innerHTML = marks.map((m) => {
+          const text = bookmarkSnippet(m) || `第 ${m.page} 页`;
+          const startChar = bookmarkStartChar(m);
+          return `<div class="bookmark-item" data-id="${m.id}" data-pos="${startChar}">
+            <div class="bm-meta">第 ${m.page} 页</div>
+            <div class="bm-text">${escapeHtml(text)}</div>
+          </div>`;
+        }).join('');
+        bookmarkListEl.querySelectorAll('.bookmark-item').forEach((el) => {
+          el.addEventListener('click', () => {
+            const pos = parseInt(el.dataset.pos, 10);
+            if (!isNaN(pos)) {
+              const page = Math.floor(pos / CHARS_PER_PAGE) + 1;
+              goToPage(page, pos);
+              bookmarkPanel.style.display = 'none';
+            }
+          });
+          // 右键菜单：删除该条书签
+          el.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            ctxBookmarkId = el.dataset.id;
+            ctxMenu.style.display = 'block';
+            // 菜单出现在鼠标位置，且不超出窗口
+            const mx = Math.min(e.clientX, window.innerWidth - 130);
+            const my = Math.min(e.clientY, window.innerHeight - 44);
+            ctxMenu.style.left = mx + 'px';
+            ctxMenu.style.top = my + 'px';
+          });
+        });
+      }
+
+      /* ---------- 书签右键菜单 ---------- */
+      const ctxMenu = document.getElementById('bookmark-context-menu');
+      const ctxDelete = document.getElementById('bookmark-ctx-delete');
+      let ctxBookmarkId = null;
+
+      ctxDelete.addEventListener('click', async () => {
+        const id = ctxBookmarkId;
+        ctxMenu.style.display = 'none';
+        if (!id) return;
+        try {
+          const removed = await invoke('delete_bookmark', { bookmarkId: id });
+          if (removed === false) {
+            alert('书签不存在或已被删除');
+          }
+          loadBookmarks();
+        } catch (error) {
+          alert('删除书签失败: ' + error);
+        }
+      });
+
+      // 点击任意处/滚动/按 Esc 关闭右键菜单
+      document.addEventListener('mousedown', (e) => {
+        if (ctxMenu.style.display !== 'none' && !ctxMenu.contains(e.target)) {
+          ctxMenu.style.display = 'none';
+        }
+      });
+      window.addEventListener('scroll', () => { ctxMenu.style.display = 'none'; }, true);
+
+      btnBookmarkList.addEventListener('click', () => {
+        if (bookmarkPanel.style.display === 'none') {
+          bookmarkPanel.style.display = 'block';
+          loadBookmarks();
+        } else {
+          bookmarkPanel.style.display = 'none';
+        }
+      });
+
+      btnCloseBookmarks.addEventListener('click', () => {
+        bookmarkPanel.style.display = 'none';
+      });
+
+      // 点击浮窗外部关闭
+      document.addEventListener('mousedown', (e) => {
+        if (bookmarkPanel.style.display === 'none') return;
+        if (bookmarkPanel.contains(e.target) || btnBookmarkList.contains(e.target)) return;
+        bookmarkPanel.style.display = 'none';
+      });
+
+      btnSettings.addEventListener('click', () => {
+        settingsPanel.style.display = 'flex';
+      });
+
+      btnCloseSettings.addEventListener('click', () => {
+        settingsPanel.style.display = 'none';
+      });
+
+      /* ================= 阅读外观设置（字体 / 字号 / 颜色 / 配色方案，持久化） ================= */
+      const FONT_FAMILIES = {
+        serif: "'SimSun', 'NSimSun', '宋体', serif",
+        sans: "'Microsoft YaHei', '微软雅黑', 'PingFang SC', sans-serif",
+        kai: "'KaiTi', 'STKaiti', '楷体', serif",
+        hei: "'FangSong', '仿宋', serif",
+        mono: "Consolas, 'Courier New', monospace"
+      };
+
+      // 背景 + 文字颜色配对。日间/护眼/夜间对应旧主题类，其余方案直接写 CSS 变量
+      const COLOR_SCHEMES = {
+        light:      { bg: '#ffffff', fg: '#333333' },
+        sepia:      { bg: '#f4ecd8', fg: '#5b4636' },
+        dark:       { bg: '#1a1a1a', fg: '#e0e0e0' },
+        morandi:    { bg: '#d8cfc4', fg: '#6b5d54' },  // 莫兰迪：灰调低饱和
+        fresh:      { bg: '#eef7f4', fg: '#2f6f5e' },  // 清爽：浅青绿
+        macaron:    { bg: '#fdf0f3', fg: '#b76e79' },  // 马卡龙：粉调
+        neutral:    { bg: '#f2f1ed', fg: '#44443f' },  // 中性：暖灰
+        mist:       { bg: '#e8eef2', fg: '#3d5566' },  // 雾蓝：冷灰蓝
+        cream:      { bg: '#faf3e3', fg: '#7a5c3e' },  // 奶油：浅黄棕
+        'night-blue': { bg: '#101820', fg: '#c9d8e8' } // 深夜蓝
+      };
+
+      const SETTINGS_KEY = 'reader.settings';
+      let readSettings = {
+        font: 'serif',
+        bold: false,
+        fontSize: 16,
+        lineHeight: 1.8,
+        bg: '#ffffff',
+        fg: '#333333',
+        scheme: 'light'
+      };
+
+      function saveSettings() {
+        try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(readSettings)); } catch (e) { /* ignore */ }
+      }
+
+      function loadSettings() {
+        try {
+          const raw = localStorage.getItem(SETTINGS_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object') readSettings = { ...readSettings, ...parsed };
+          }
+        } catch (e) { /* ignore */ }
+      }
+
+      // 把背景色推导为外围面（工具栏/底部栏/文件树）与边框色：
+      // 浅色背景 → 外围面比文字区略浅（向白混合）；深色背景 → 外围面略深（向黑混合）
+      function derivePanelColors(bg) {
+        const r = parseInt(bg.slice(1, 3), 16);
+        const g = parseInt(bg.slice(3, 5), 16);
+        const b = parseInt(bg.slice(5, 7), 16);
+        const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+        const mix = (v, target, t) => Math.round(v + (target - v) * t);
+        const toHex = (v) => v.toString(16).padStart(2, '0');
+        const hex = (rr, gg, bb) => '#' + toHex(rr) + toHex(gg) + toHex(bb);
+        if (lum > 0.5) {
+          return {
+            panel: hex(mix(r, 255, 0.25), mix(g, 255, 0.25), mix(b, 255, 0.25)),
+            border: hex(mix(r, 255, 0.55), mix(g, 255, 0.55), mix(b, 255, 0.55)),
+            dark: false
+          };
+        }
+        return {
+          panel: hex(mix(r, 0, 0.12), mix(g, 0, 0.12), mix(b, 0, 0.12)),
+          border: hex(mix(r, 255, 0.18), mix(g, 255, 0.18), mix(b, 255, 0.18)),
+          dark: true
+        };
+      }
+
+      function setReadColors(bg, fg) {
+        document.body.style.setProperty('--read-bg', bg);
+        document.body.style.setProperty('--read-fg', fg);
+        const derived = derivePanelColors(bg);
+        document.body.style.setProperty('--read-panel', derived.panel);
+        document.body.style.setProperty('--read-border', derived.border);
+        // 外围次级文字：取文字色的 55% 混合背景色，保证在任何配色下都可读
+        const r = parseInt(fg.slice(1, 3), 16), g = parseInt(fg.slice(3, 5), 16), b = parseInt(fg.slice(5, 7), 16);
+        const br = parseInt(bg.slice(1, 3), 16), bg_ = parseInt(bg.slice(3, 5), 16), bb = parseInt(bg.slice(5, 7), 16);
+        const mix = (v, t, p) => Math.round(v * p + t * (1 - p));
+        const toHex = (v) => v.toString(16).padStart(2, '0');
+        document.body.style.setProperty('--read-muted',
+          '#' + toHex(mix(r, br, 0.55)) + toHex(mix(g, bg_, 0.55)) + toHex(mix(b, bb, 0.55)));
+        document.body.classList.toggle('is-dark', derived.dark);
+        const bgSwatch = document.getElementById('bg-color-swatch');
+        const fgSwatch = document.getElementById('text-color-swatch');
+        if (bgSwatch) bgSwatch.style.background = bg;
+        if (fgSwatch) fgSwatch.style.background = fg;
+        document.getElementById('bg-color-value').textContent = bg;
+        document.getElementById('text-color-value').textContent = fg;
+      }
+
+      function markActiveFont(font) {
+        document.querySelectorAll('.font-card').forEach((card) => {
+          card.classList.toggle('active', card.dataset.font === font);
+        });
+      }
+
+      function markActiveScheme(scheme) {
+        document.querySelectorAll('.scheme-card').forEach((card) => {
+          card.classList.toggle('active', card.dataset.scheme === scheme);
+        });
+      }
+
+      // 应用一次设置：正文字号/字体/行距 + 颜色变量 + 控件同步
+      function applySettings() {
+        fontSize = Math.min(32, Math.max(10, readSettings.fontSize || 16));
+        lineHeight = readSettings.lineHeight || 1.8;
+        textContentEl.style.fontSize = fontSize + 'px';
+        textContentEl.style.lineHeight = lineHeight;
+        textContentEl.style.fontFamily = FONT_FAMILIES[readSettings.font] || FONT_FAMILIES.serif;
+        textContentEl.style.fontWeight = readSettings.bold ? 'bold' : 'normal';
+        document.getElementById('btn-bold-toggle').classList.toggle('active', !!readSettings.bold);
+        document.getElementById('font-size-value').textContent = fontSize + 'px';
+        markActiveFont(readSettings.font);
+        document.getElementById('line-height').value = lineHeight;
+        // 背景/文字颜色统一走 CSS 变量，方案与自定义颜色同一套机制：
+        // setReadColors 会按背景亮度推导外围面（工具栏等比文字区略浅）与 is-dark
+        const scheme = COLOR_SCHEMES[readSettings.scheme];
+        setReadColors(scheme ? scheme.bg : readSettings.bg, scheme ? scheme.fg : readSettings.fg);
+        markActiveScheme(readSettings.scheme);
+      }
+
+      // 统一的“应用颜色”入口：方案与自定义颜色都从这里走，
+      // 保证变量推导 / 色块 / 高亮 / 持久化行为完全一致
+      function applyColors(schemeName, bg, fg) {
+        readSettings.scheme = schemeName;
+        readSettings.bg = bg;
+        readSettings.fg = fg;
+        setReadColors(bg, fg);
+        markActiveScheme(schemeName);
+        saveSettings();
+      }
+
+      // 字体选择：卡片点一下即切换（比下拉框在 WebView2 中更可靠）
+      document.querySelectorAll('.font-card').forEach((card) => {
+        card.addEventListener('click', () => {
+          readSettings.font = card.dataset.font;
+          textContentEl.style.fontFamily = FONT_FAMILIES[readSettings.font] || FONT_FAMILIES.serif;
+          markActiveFont(readSettings.font);
+          saveSettings();
+        });
+      });
+
+      // 粗体开关：正文加粗 / 取消加粗
+      document.getElementById('btn-bold-toggle').addEventListener('click', (e) => {
+        readSettings.bold = !readSettings.bold;
+        textContentEl.style.fontWeight = readSettings.bold ? 'bold' : 'normal';
+        e.currentTarget.classList.toggle('active', readSettings.bold);
+        saveSettings();
+      });
+
+      // 字体大小控制
+      document.getElementById('btn-font-increase').addEventListener('click', () => {
+        fontSize = Math.min(32, fontSize + 2);
+        readSettings.fontSize = fontSize;
+        textContentEl.style.fontSize = fontSize + 'px';
+        document.getElementById('font-size-value').textContent = fontSize + 'px';
+        saveSettings();
+      });
+
+      document.getElementById('btn-font-decrease').addEventListener('click', () => {
+        if (fontSize > 10) {
+          fontSize -= 2;
+          readSettings.fontSize = fontSize;
+          textContentEl.style.fontSize = fontSize + 'px';
+          document.getElementById('font-size-value').textContent = fontSize + 'px';
+          saveSettings();
+        }
+      });
+
+      // 行距控制
+      document.getElementById('line-height').addEventListener('input', (e) => {
+        lineHeight = parseFloat(e.target.value);
+        readSettings.lineHeight = lineHeight;
+        textContentEl.style.lineHeight = lineHeight;
+        saveSettings();
+      });
+
+      /* ---------- 自研色彩方块面板（HSB：色相条 + 饱和度/亮度平面） ---------- */
+      const COLOR_PRESETS = [
+        '#000000', '#333333', '#666666', '#999999', '#cccccc', '#ffffff',
+        '#e53935', '#fb8c00', '#fdd835', '#43a047', '#1e88e5', '#8e24aa',
+        '#d81b60', '#6d4c41', '#546e7a', '#f4ecd8', '#d8cfc4', '#eef7f4',
+        '#fdf0f3', '#e8eef2', '#101820', '#b76e79', '#2f6f5e', '#7a5c3e'
+      ];
+      const colorPopover = document.getElementById('color-popover');
+      const colorPlane = document.getElementById('color-plane');
+      const colorPlaneCursor = document.getElementById('color-plane-cursor');
+      const colorHue = document.getElementById('color-hue');
+      const colorHueCursor = document.getElementById('color-hue-cursor');
+      const colorHexInput = document.getElementById('color-hex-input');
+      let colorTarget = null;  // 'fg' | 'bg'：当前正在编辑哪个颜色
+      let colorDraft = { h: 0, s: 0, b: 100 }; // 临时草稿，确定后才写入
+
+      function hexToHsb(hex) {
+        const r = parseInt(hex.slice(1, 3), 16) / 255;
+        const g = parseInt(hex.slice(3, 5), 16) / 255;
+        const b = parseInt(hex.slice(5, 7), 16) / 255;
+        const max = Math.max(r, g, b), min = Math.min(r, g, b);
+        const d = max - min;
+        let h = 0;
+        if (d !== 0) {
+          if (max === r) h = ((g - b) / d) % 6;
+          else if (max === g) h = (b - r) / d + 2;
+          else h = (r - g) / d + 4;
+          h *= 60; if (h < 0) h += 360;
+        }
+        return { h, s: max === 0 ? 0 : d / max * 100, b: max * 100 };
+      }
+
+      function hsbToHex(h, s, b) {
+        s /= 100; b /= 100;
+        const c = b * s;
+        const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+        const m = b - c;
+        let r = 0, g = 0, bl = 0;
+        if (h < 60) { r = c; g = x; }
+        else if (h < 120) { r = x; g = c; }
+        else if (h < 180) { g = c; bl = x; }
+        else if (h < 240) { g = x; bl = c; }
+        else if (h < 300) { r = x; bl = c; }
+        else { r = c; bl = x; }
+        const toHex = (v) => Math.round((v + m) * 255).toString(16).padStart(2, '0');
+        return ('#' + toHex(r) + toHex(g) + toHex(bl)).toLowerCase();
+      }
+
+      function renderColorPicker() {
+        colorPlane.style.background =
+          'linear-gradient(to right, #ffffff, ' + hsbToHex(colorDraft.h, 100, 100) + '), ' +
+          'linear-gradient(to top, #000000, rgba(0,0,0,0))';
+        colorPlaneCursor.style.left = colorDraft.s + '%';
+        colorPlaneCursor.style.top = (100 - colorDraft.b) + '%';
+        colorHueCursor.style.left = (colorDraft.h / 360 * 100) + '%';
+        colorHexInput.value = hsbToHex(colorDraft.h, colorDraft.s, colorDraft.b);
+      }
+
+      function openColorPicker(target, anchorEl) {
+        colorTarget = target;
+        colorDraft = hexToHsb(readSettings[target]);
+        renderColorPicker();
+        document.getElementById('color-popover-title').textContent =
+          target === 'fg' ? '文字颜色' : '背景颜色';
+        colorPopover.style.display = 'block';
+        // 定位在色块右侧；空间不足时翻到左侧
+        const r = anchorEl.getBoundingClientRect();
+        const pw = 280;
+        let left = r.right + 12;
+        if (left + pw > window.innerWidth - 8) left = r.left - pw - 12;
+        colorPopover.style.left = Math.max(8, left) + 'px';
+        colorPopover.style.top = Math.min(window.innerHeight - 330, Math.max(8, r.top - 20)) + 'px';
+      }
+
+      function closeColorPicker() {
+        colorPopover.style.display = 'none';
+        colorTarget = null;
+      }
+
+      function commitColorPicker() {
+        if (!colorTarget) return;
+        const hex = hsbToHex(colorDraft.h, colorDraft.s, colorDraft.b);
+        const bg = colorTarget === 'bg' ? hex : readSettings.bg;
+        const fg = colorTarget === 'fg' ? hex : readSettings.fg;
+        // 与配色方案同一套应用逻辑：清掉旧主题类，颜色只写文字区域变量
+        applyColors('custom', bg, fg);
+        closeColorPicker();
+      }
+
+      function dragPlane(e) {
+        const r = colorPlane.getBoundingClientRect();
+        colorDraft.s = Math.min(100, Math.max(0, (e.clientX - r.left) / r.width * 100));
+        colorDraft.b = Math.min(100, Math.max(0, 100 - (e.clientY - r.top) / r.height * 100));
+        renderColorPicker();
+      }
+      colorPlane.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        colorPlane.setPointerCapture(e.pointerId);
+        dragPlane(e);
+        const move = (ev) => dragPlane(ev);
+        colorPlane.addEventListener('pointermove', move);
+        colorPlane.addEventListener('pointerup', () => colorPlane.removeEventListener('pointermove', move), { once: true });
+      });
+
+      function dragHue(e) {
+        const r = colorHue.getBoundingClientRect();
+        colorDraft.h = Math.min(360, Math.max(0, (e.clientX - r.left) / r.width * 360));
+        renderColorPicker();
+      }
+      colorHue.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        colorHue.setPointerCapture(e.pointerId);
+        dragHue(e);
+        const move = (ev) => dragHue(ev);
+        colorHue.addEventListener('pointermove', move);
+        colorHue.addEventListener('pointerup', () => colorHue.removeEventListener('pointermove', move), { once: true });
+      });
+
+      colorHexInput.addEventListener('change', () => {
+        let v = colorHexInput.value.trim();
+        if (!v.startsWith('#')) v = '#' + v;
+        if (/^#[0-9a-fA-F]{6}$/.test(v)) {
+          colorDraft = hexToHsb(v.toLowerCase());
+          renderColorPicker();
+        } else {
+          colorHexInput.value = hsbToHex(colorDraft.h, colorDraft.s, colorDraft.b);
+        }
+      });
+
+      // 预设色点
+      (function buildPresets() {
+        const wrap = document.getElementById('color-presets');
+        COLOR_PRESETS.forEach((hex) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'color-preset';
+          btn.style.background = hex;
+          btn.title = hex.toUpperCase();
+          btn.addEventListener('click', () => {
+            colorDraft = hexToHsb(hex);
+            renderColorPicker();
+          });
+          wrap.appendChild(btn);
+        });
+      })();
+
+      document.getElementById('text-color-swatch').addEventListener('click', (e) => {
+        e.stopPropagation();
+        openColorPicker('fg', e.currentTarget);
+      });
+      document.getElementById('bg-color-swatch').addEventListener('click', (e) => {
+        e.stopPropagation();
+        openColorPicker('bg', e.currentTarget);
+      });
+      document.getElementById('color-popover-ok').addEventListener('click', commitColorPicker);
+      document.getElementById('color-popover-cancel').addEventListener('click', closeColorPicker);
+      document.getElementById('color-popover-close').addEventListener('click', closeColorPicker);
+      // 点面板外任意位置关闭（不提交）
+      document.addEventListener('mousedown', (e) => {
+        if (colorPopover.style.display === 'none') return;
+        if (!colorPopover.contains(e.target)) closeColorPicker();
+      });
+
+      // 配色方案卡片：与自定义颜色走同一套 applyColors
+      document.querySelectorAll('.scheme-card').forEach((card) => {
+        card.addEventListener('click', () => {
+          const scheme = COLOR_SCHEMES[card.dataset.scheme];
+          if (!scheme) return;
+          applyColors(card.dataset.scheme, scheme.bg, scheme.fg);
+        });
+      });
+
+      loadSettings();
+      applySettings();
+
+      /* ================= 查找功能 ================= */
+      const btnSearch = document.getElementById('btn-search');
+      const searchPanel = document.getElementById('search-panel');
+      const searchInput = document.getElementById('search-input');
+      const searchCount = document.getElementById('search-count');
+      const btnSearchNext = document.getElementById('btn-search-next');
+      const btnCloseSearch = document.getElementById('btn-close-search');
+
+      let searchLastPos = -1;      // 上一次匹配的全局字符位置（F3 从这里往下找）
+      let searchHitCount = 0;      // 已找到的命中数
+
+      function openSearch() {
+        searchPanel.style.display = 'flex';
+        searchInput.focus();
+        searchInput.select();
+      }
+      function closeSearch() {
+        searchPanel.style.display = 'none';
+        clearSearchSelection();
+      }
+      function clearSearchSelection() {
+        try {
+          const sel = window.getSelection();
+          if (!sel || sel.rangeCount === 0) return;
+          // 只清除正文里的选区高亮，不要动输入框内的光标/选区
+          const node = sel.anchorNode;
+          if (node && textContentEl.contains(node)) {
+            sel.removeAllRanges();
+          }
+        } catch (e) { /* ignore */ }
+      }
+
+      // 在全文里查找（简繁统一）：把搜索词归一化后在归一化全文上找，位置与原文一致
+      // 返回全局字符位置，找不到返回 -1
+      function findNextMatch(query, startPos) {
+        if (!query) return -1;
+        const q = normalizeTraditional(query);
+        const idx = fullContentNorm.indexOf(q, Math.max(0, startPos));
+        return idx;
+      }
+
+      // 高亮选中当前匹配：把 window 滚动到匹配处并选中文本
+      function locateMatch(pos, query) {
+        // 目标字符所在页，跳过去（goToPage 会把视口顶部锚定到 targetChar）
+        const page = Math.floor(pos / CHARS_PER_PAGE) + 1;
+        goToPage(page, pos);
+        // 把匹配从视口顶部再往下挪到约 45% 高度，避开位于 1/3 处的搜索浮层
+        const container = textContentEl.parentElement;
+        syncingScroll = true;
+        container.scrollTop = Math.max(0, container.scrollTop - container.clientHeight * 0.45);
+        syncingScroll = false;
+        // 用 Selection 高亮匹配文本
+        const node = textContentEl.firstChild;
+        if (node && node.nodeType === Node.TEXT_NODE) {
+          const localStart = pos - (windowStartPage - 1) * CHARS_PER_PAGE;
+          if (localStart >= 0 && localStart < node.textContent.length) {
+            const range = document.createRange();
+            range.setStart(node, localStart);
+            range.setEnd(node, Math.min(localStart + query.length, node.textContent.length));
+            const sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+          }
+        }
+      }
+
+      // 执行查找：从当前位置向下找
+      function doSearch(query, fromPos) {
+        if (!query) { searchCount.textContent = ''; return; }
+        const pos = findNextMatch(query, fromPos);
+        if (pos === -1) {
+          searchCount.textContent = '没有更多了';
+          return;
+        }
+        searchLastPos = pos;
+        searchHitCount++;
+        searchCount.textContent = `已找到（第 ${Math.floor(pos / CHARS_PER_PAGE) + 1} 页）`;
+        locateMatch(pos, query);
+      }
+
+      btnSearch.addEventListener('click', () => {
+        if (searchPanel.style.display === 'none') openSearch();
+        else closeSearch();
+      });
+
+      btnCloseSearch.addEventListener('click', closeSearch);
+
+      // 输入时：只重置搜索状态，不立刻搜索（避免中文输入法组字过程中误触发）
+      searchInput.addEventListener('input', () => {
+        searchLastPos = -1;
+        searchHitCount = 0;
+        searchCount.textContent = '';
+        clearSearchSelection();
+      });
+
+      // 点击“下一个” / 回车 / F3：开始或被继续向下查找
+      function searchNext() {
+        const q = searchInput.value;
+        if (!q) return;
+        // 从上一次匹配末尾继续；没有上一次则从当前位置开始
+        const from = searchLastPos >= 0 ? searchLastPos + q.length : (currentPage - 1) * CHARS_PER_PAGE;
+        doSearch(q, from);
+      }
+      btnSearchNext.addEventListener('click', searchNext);
+
+      // 在全文里向前查找（简繁统一）：在 limitPos 之前找最近的一个匹配，找不到返回 -1
+      function findPrevMatch(query, limitPos) {
+        if (!query) return -1;
+        const q = normalizeTraditional(query);
+        const idx = fullContentNorm.lastIndexOf(q, Math.max(0, limitPos - 1));
+        return idx;
+      }
+
+      // 点击“上一个” / Shift+F3：向前找
+      function searchPrev() {
+        const q = searchInput.value;
+        if (!q) return;
+        // 从当前匹配之前开始；没有当前匹配则从视口顶部之前开始
+        const from = searchLastPos >= 0 ? searchLastPos : viewportTopChar();
+        const pos = findPrevMatch(q, from);
+        if (pos === -1) {
+          searchCount.textContent = '没有更多了';
+          return;
+        }
+        searchLastPos = pos;
+        searchCount.textContent = `已找到（第 ${Math.floor(pos / CHARS_PER_PAGE) + 1} 页）`;
+        locateMatch(pos, q);
+      }
+      const btnSearchPrev = document.getElementById('btn-search-prev');
+      btnSearchPrev.addEventListener('click', searchPrev);
+
+      searchInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); searchNext(); }
+      });
+
+      // 键盘快捷键
+      document.addEventListener('keydown', (e) => {
+        const inInput = e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT');
+        // Ctrl+F：打开查找
+        if ((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F')) {
+          e.preventDefault();
+          openSearch();
+          return;
+        }
+        // F3：继续向下查找；Shift+F3：向上查找
+        if (e.key === 'F3') {
+          e.preventDefault();
+          if (searchInput.value) {
+            if (searchPanel.style.display === 'none') searchPanel.style.display = 'flex';
+            if (e.shiftKey) searchPrev(); else searchNext();
+          } else {
+            openSearch();
+          }
+          return;
+        }
+        // Escape：优先关浮层，其次返回书架
+        if (e.key === 'Escape') {
+          if (searchPanel.style.display !== 'none') { closeSearch(); return; }
+          if (bookmarkPanel.style.display !== 'none') { bookmarkPanel.style.display = 'none'; return; }
+          btnBack.click();
+          return;
+        }
+        if (inInput) return; // 输入框里不触发翻页
+        if (e.key === 'ArrowRight' || e.key === ' ') {
+          e.preventDefault();
+          nextPage();
+        } else if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          prevPage();
+        }
+      });
+
+      // 初始化加载
+      loadBook();
+
+      // 页面加载时恢复上次的文件树状态（当前目录 + 展开集合 + 下区目录）
+      (function restoreFileTree() {
+        const state = loadTreeState();
+        if (!state.dir) return;
+        treeExpanded = state.expanded;
+        currentDirPath = state.currentDir;
+        loadFileTree(state.dir, true);
+      })();
+    </script>
+  </body>
+</html>
