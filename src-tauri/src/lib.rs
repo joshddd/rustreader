@@ -67,6 +67,7 @@ pub fn run() {
             commands::import_book,
             commands::import_directory,
             commands::get_all_books,
+            commands::remove_book,
             commands::add_bookmark,
             commands::get_bookmarks,
             commands::delete_bookmark,
