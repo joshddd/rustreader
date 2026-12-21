@@ -12,6 +12,7 @@
       <!-- 顶部工具栏 -->
       <header class="reader-header" id="header">
         <button class="btn-back" id="btn-back">← 返回书架</button>
+        <button class="btn-icon btn-favorites" id="btn-favorites" title="收藏夹（已收藏的目录）">🗂️</button>
         <button class="btn-icon btn-tree-toggle" id="btn-tree-toggle" title="收起目录树">«</button>
         <h1 class="book-title" id="book-title">加载中...</h1>
         <div class="header-actions">
@@ -47,6 +48,17 @@
         <div class="bookmark-context-item" id="bookmark-ctx-delete">🗑 删除书签</div>
       </div>
 
+      <!-- 收藏夹面板（点击顶部 🗂️ 打开，显示已收藏的目录） -->
+      <div class="favorites-panel" id="favorites-panel" style="display: none;">
+        <div class="favorites-panel-content">
+          <div class="favorites-panel-header">
+            <span>🗂️ 收藏夹</span>
+            <button class="btn-close-favorites" id="btn-close-favorites" title="关闭">✕</button>
+          </div>
+          <div class="favorites-list" id="favorites-list"></div>
+        </div>
+      </div>
+
       <!-- 布局主体：左侧文件树 + 右侧正文 -->
       <div class="reader-body">
       <!-- 左侧文件树侧边栏：上部目录结构，下部当前目录文件列表 -->
@@ -68,7 +80,11 @@
 
         <!-- 下区：当前目录包含的文件列表（顶部显示当前目录路径） -->
         <div class="tree-zone tree-zone-bottom">
-          <div class="tree-zone-title" id="tree-current-dir">当前目录</div>
+          <div class="tree-zone-title tree-zone-title-row">
+            <span class="tree-zone-title-text" id="tree-current-dir">当前目录</span>
+            <button class="btn-tree-action btn-favorite" id="btn-favorite-dir" type="button" title="收藏当前目录">☆</button>
+          </div>
+          <div class="fav-list" id="fav-list" style="display: none;"></div>
           <div class="file-list" id="file-list"></div>
         </div>
 
@@ -139,6 +155,14 @@
           <div class="setting-group">
             <label>行距</label>
             <input type="range" id="line-height" min="1.2" max="2.5" step="0.1" value="1.8">
+          </div>
+
+          <div class="setting-group">
+            <label>排版方式</label>
+            <div class="bold-toggle-row">
+              <button class="btn-small bold-toggle" id="btn-keep-breaks" type="button" title="按文件原本的硬回车排版">保留原文换行</button>
+              <span class="bold-toggle-hint" id="keep-breaks-hint">关闭：智能重排（自动折行）</span>
+            </div>
           </div>
 
           <div class="setting-group">
@@ -272,11 +296,14 @@
       const encodingSelect = document.getElementById('encoding-select');
 
       // 状态
-      const CHARS_PER_PAGE = 2000;      // 每页字数（页码/进度以此为单位）
-      const WINDOW_PAGES = 5;           // DOM 滚动窗口：前后各 2 页，共 5 页（约 10000 字）
+      // 分页单位：一页 = 一屏可见内容（按当前窗口实际可见字符数动态计算，
+      // 不是固定字数 —— 这样 PageDown 恰好移动一屏，状态栏页数与屏幕内容对应）
+      let charsPerPageCache = 2000;     // 上次测量的每页字数（无 DOM 时的兜底）
+      const WINDOW_PAGES = 5;           // DOM 滚动窗口：前后各 2 页，共 5 页（即约 5 屏）
       let fullContent = '';             // 全文保存在内存中，DOM 只渲染当前窗口
       let fullContentNorm = '';         // 简繁归一化后的全文（与 fullContent 等长，用于简繁统一搜索）
-      let currentPage = 1;              // 当前阅读页（以 CHARS_PER_PAGE 切分）
+      let lastRawContent = '';          // 读入的原始文本（切换排版方式时据此重新排版，无需重新读盘）
+      let currentPage = 1;              // 当前阅读页（以一屏字符数切分）
       let totalPages = 1;
       let windowStartPage = 1;          // 当前 DOM 窗口的第一页
       let fontSize = 16;
@@ -300,12 +327,15 @@
       const treeZoneTop = document.querySelector('.tree-zone-top');
       const treeZoneBottom = document.querySelector('.tree-zone-bottom');
       const treeCurrentDirEl = document.getElementById('tree-current-dir');
+      const favListEl = document.getElementById('fav-list');
+      const btnFavoriteDir = document.getElementById('btn-favorite-dir');
 
       let fileTreeData = null;       // 当前扫描结果（节点数组）
       let currentTreeDir = '';       // 当前浏览的根目录
       let currentDirPath = '';       // 下区当前显示的目录 path（'' 表示根目录本身）
       let treeExpanded = new Set();  // 已展开目录的 path 集合
       let treeSearchKeyword = '';
+      let dirFavorites = [];         // 收藏的目录 path 列表（按加入顺序）
 
       /* ---------- 文件树状态持久化（跨“打开新文件”保留当前目录/展开状态） ---------- */
       const FT_DIR_KEY = 'reader.fileTree.dir';
@@ -314,6 +344,98 @@
       const FT_CUR_DIR_KEY = 'reader.fileTree.currentDir';
       const FT_TOP_RATIO_KEY = 'reader.fileTree.topRatio';
       const FT_COLLAPSED_KEY = 'reader.fileTree.collapsed';
+      const FT_FAVORITES_KEY = 'reader.fileTree.favorites';
+
+      function loadDirFavorites() {
+        try {
+          const raw = localStorage.getItem(FT_FAVORITES_KEY);
+          const parsed = raw ? JSON.parse(raw) : [];
+          dirFavorites = Array.isArray(parsed) ? parsed.filter((p) => typeof p === 'string' && p) : [];
+        } catch (e) { dirFavorites = []; }
+      }
+
+      function saveDirFavorites() {
+        try { localStorage.setItem(FT_FAVORITES_KEY, JSON.stringify(dirFavorites)); } catch (e) { /* ignore */ }
+      }
+
+      // 下区当前显示的目录实际 path（根目录时即 currentTreeDir）
+      function activeDirPath() {
+        return currentDirPath || currentTreeDir;
+      }
+
+      // 同步收藏按钮状态：当前目录已收藏则实星高亮，否则空星
+      function syncFavoriteButton() {
+        const active = activeDirPath();
+        const isFav = !!active && dirFavorites.includes(active);
+        btnFavoriteDir.textContent = isFav ? '★' : '☆';
+        btnFavoriteDir.classList.toggle('active', isFav);
+        btnFavoriteDir.title = isFav ? '取消收藏当前目录' : '收藏当前目录';
+      }
+
+      // 渲染收藏列表（无收藏时隐藏整个容器）
+      function renderFavorites() {
+        if (!dirFavorites.length) {
+          favListEl.style.display = 'none';
+          favListEl.innerHTML = '';
+          return;
+        }
+        favListEl.style.display = 'block';
+        const active = activeDirPath();
+        favListEl.innerHTML = dirFavorites.map((p, i) => `
+          <div class="fav-item${p === active ? ' active' : ''}" data-fav-path="${escapeHtml(p)}" title="${escapeHtml(p)}">
+            <span class="fav-star">★</span>
+            <span class="fav-label">${escapeHtml(p)}</span>
+            <button class="fav-remove" data-fav-index="${i}" title="删除收藏">✕</button>
+          </div>`).join('');
+        favListEl.querySelectorAll('.fav-item').forEach((el) => {
+          el.addEventListener('click', (e) => {
+            if (e.target.closest('.fav-remove')) return;
+            gotoFavoriteDir(el.dataset.favPath);
+          });
+        });
+        favListEl.querySelectorAll('.fav-remove').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            removeFavorite(parseInt(btn.dataset.favIndex, 10));
+          });
+        });
+      }
+
+      function removeFavorite(index) {
+        if (isNaN(index) || index < 0 || index >= dirFavorites.length) return;
+        dirFavorites.splice(index, 1);
+        saveDirFavorites();
+        syncFavoriteButton();
+        renderFavorites();
+      }
+
+      // 收藏 / 取消收藏当前下区目录
+      function toggleCurrentDirFavorite() {
+        const active = activeDirPath();
+        if (!active) return;
+        const idx = dirFavorites.indexOf(active);
+        if (idx >= 0) dirFavorites.splice(idx, 1);
+        else dirFavorites.push(active);
+        saveDirFavorites();
+        syncFavoriteButton();
+        renderFavorites();
+      }
+
+      // 跳转到收藏的目录：若在当前根目录子树内直接切换下区，否则重新以该目录为根扫描
+      async function gotoFavoriteDir(path) {
+        if (!path) return;
+        if (fileTreeData && findNodeByPath(fileTreeData, path)) {
+          currentDirPath = path === currentTreeDir ? '' : path;
+          highlightCurrentDir();
+          renderFileList();
+          syncFavoriteButton();
+          renderFavorites();
+          saveTreeState();
+        } else {
+          currentDirPath = '';
+          await loadFileTree(path, false);
+        }
+      }
 
       function saveTreeState() {
         try {
@@ -575,6 +697,8 @@
         treeCurrentDirEl.textContent = currentDirPath
           ? '📂 ' + currentDirPath
           : '📂 ' + (currentTreeDir || '当前目录');
+        syncFavoriteButton();
+        renderFavorites();
 
         if (treeSearchKeyword) {
           // 搜索模式：跨目录平铺显示所有命中文件（不受当前目录限制）
@@ -684,6 +808,12 @@
 
       /* =============== 文件树 END =============== */
 
+      // 保留原文硬回车：只统一换行符（\r\n / \r → \n），行断行原样保留
+      // （正文容器 white-space: pre-wrap，会按原文每行断行显示）
+      function keepLineBreaksText(raw) {
+        return raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+      }
+
       // 智能重排：把原文里“段落内每 40 字一个硬换行”的 TXT 还原成靠容器宽度自动折行
       // 规则：
       //   - 统一换行符为 \n
@@ -777,12 +907,15 @@
           const rawContent = typeof result === 'string' ? result : result.content;
           const usedEncoding = typeof result === 'string' ? '未知' : result.encoding;
 
-          // 智能重排：原 txt 每 40 字硬换行 → 去掉段落内硬换行，按窗口宽度自动折行
-          const content = reflowText(rawContent);
+          // 按设置排版：保留原文硬回车 或 智能重排（原 txt 每 40 字硬换行 → 去掉段落内硬换行，按窗口宽度自动折行）
+          lastRawContent = rawContent;
+          const content = (typeof readSettings !== 'undefined' && readSettings.keepLineBreaks)
+            ? keepLineBreaksText(rawContent)
+            : reflowText(rawContent);
 
           fullContent = content;
           fullContentNorm = normalizeTraditional(content); // 简繁归一化（等长，坐标一致）
-          totalPages = Math.max(1, Math.ceil(content.length / CHARS_PER_PAGE));
+          totalPages = 1; // 先按 1 页渲染出 DOM，charsPerPage() 才能实测一屏字符数
           currentPage = 1;
           windowStartPage = 1;
 
@@ -790,11 +923,14 @@
           textContentEl.style.display = 'block';
           encodingInfo.textContent = '编码: ' + usedEncoding + '  ·  ' + (filePath || '');
 
-          // 有上次阅读位置则跳回该位置，否则从第 1 页顶部开始
+          // 先渲染第一屏 DOM 以便实测一屏字符数，再按新分页计算总页数
+          renderWindow(windowStartPage, true);
+          recalcTotalPages();
+
+          // 有上次阅读位置则跳回该位置（用精确字符位置，旧的 restorePage 按固定字数计算已作废），否则从第 1 页顶部开始
           if (!isNaN(restorePos) && restorePos > 0 && restorePos < content.length) {
-            goToPage(!isNaN(restorePage) && restorePage > 0 ? restorePage : Math.floor(restorePos / CHARS_PER_PAGE) + 1, restorePos);
+            goToPage(pageOfChar(restorePos), restorePos);
           } else {
-            renderWindow(windowStartPage, true);
             updatePageInfo();
           }
 
@@ -805,10 +941,35 @@
 
       /* ---------- 精确字符锚定（Range API） ---------- */
 
+      // 一页 = 一屏：用当前窗口内容按"视口高度 / 内容总高度"实测一屏字符数
+      // （DOM 未渲染或无内容时返回上次测量的缓存值，避免窗口外计算塌陷）
+      function charsPerPage() {
+        const container = textContentEl.parentElement;
+        const winChars = textContentEl.textContent.length;
+        const contentH = textContentEl.scrollHeight || container.scrollHeight;
+        if (!winChars || contentH <= 0 || container.clientHeight <= 0) return charsPerPageCache;
+        const ratio = Math.min(1, container.clientHeight / contentH);
+        charsPerPageCache = Math.max(50, Math.round(winChars * ratio));
+        return charsPerPageCache;
+      }
+
+      function pageOfChar(pos) {
+        return Math.max(1, Math.floor(Math.max(0, pos) / charsPerPage()) + 1);
+      }
+
+      function pageStartChar(page) {
+        return Math.max(0, (page - 1) * charsPerPage());
+      }
+
+      function recalcTotalPages() {
+        if (!fullContent) return;
+        totalPages = Math.max(1, Math.ceil(fullContent.length / charsPerPage()));
+      }
+
       // 把全局字符位置 pos 映射到当前窗口内的局部偏移（不在窗口内返回 null）
       function globalToLocal(pos) {
-        const start = (windowStartPage - 1) * CHARS_PER_PAGE;
-        const end = Math.min(start + WINDOW_PAGES * CHARS_PER_PAGE, fullContent.length);
+        const start = pageStartChar(windowStartPage);
+        const end = Math.min(start + WINDOW_PAGES * charsPerPage(), fullContent.length);
         if (pos < start || pos >= end) return null;
         return pos - start;
       }
@@ -842,20 +1003,20 @@
           let r = null;
           try { r = document.caretRangeFromPoint(x, y); } catch (e) { r = null; }
           if (r && r.startContainer === node) {
-            return (windowStartPage - 1) * CHARS_PER_PAGE + r.startOffset;
+            return pageStartChar(windowStartPage) + r.startOffset;
           }
         }
         // 兜底：按比例估算（仅在探测全部失败时用）
         const maxScroll = Math.max(1, container.scrollHeight - container.clientHeight);
-        const windowLen = Math.min(WINDOW_PAGES * CHARS_PER_PAGE, fullContent.length - (windowStartPage - 1) * CHARS_PER_PAGE);
-        return (windowStartPage - 1) * CHARS_PER_PAGE + (container.scrollTop / maxScroll) * windowLen;
+        const windowLen = Math.min(WINDOW_PAGES * charsPerPage(), fullContent.length - pageStartChar(windowStartPage));
+        return pageStartChar(windowStartPage) + (container.scrollTop / maxScroll) * windowLen;
       }
 
       // 渲染以 startPage 为起始的 WINDOW_PAGES 页窗口
       function renderWindow(startPage, scrollToTop) {
         windowStartPage = Math.max(1, Math.min(startPage, Math.max(1, totalPages - WINDOW_PAGES + 1)));
-        const start = (windowStartPage - 1) * CHARS_PER_PAGE;
-        const end = Math.min(start + WINDOW_PAGES * CHARS_PER_PAGE, fullContent.length);
+        const start = pageStartChar(windowStartPage);
+        const end = Math.min(start + WINDOW_PAGES * charsPerPage(), fullContent.length);
         syncingScroll = true;
         textContentEl.textContent = fullContent.slice(start, end);
         if (scrollToTop) {
@@ -865,17 +1026,17 @@
       }
 
       // 跳转到指定页：窗口内则直接滚动过去，窗口外则重渲染窗口再精确锚定
-      // targetChar 可选：精确的全局字符位置（滚动条拖动时用），否则按页首字符
+      // targetChar 可选：精确的全局字符位置（滚动条拖动时用），否则按页首字符（= 上一屏末尾处）
       function goToPage(page, targetChar) {
         currentPage = Math.max(1, Math.min(page, totalPages));
         const charPos = (typeof targetChar === 'number')
           ? Math.max(0, Math.min(targetChar, Math.max(0, fullContent.length - 1)))
-          : (currentPage - 1) * CHARS_PER_PAGE;
+          : pageStartChar(currentPage);
         // 目标字符所在页（保证窗口能覆盖到）
-        const pageOfChar = Math.floor(charPos / CHARS_PER_PAGE) + 1;
-        const desiredStart = Math.max(1, pageOfChar - 2);
+        const targetPage = pageOfChar(charPos);
+        const desiredStart = Math.max(1, targetPage - 2);
         const winEnd = windowStartPage + WINDOW_PAGES - 1;
-        if (pageOfChar < windowStartPage || pageOfChar > winEnd) {
+        if (targetPage < windowStartPage || targetPage > winEnd) {
           renderWindow(desiredStart, false);
         }
         const target = scrollTopForChar(charPos);
@@ -885,7 +1046,7 @@
           syncingScroll = false;
         }
         // 重新根据滚动位置修正页码
-        currentPage = pageOfChar;
+        currentPage = targetPage;
         suppressScrollSyncUntil = Date.now() + 250;
         updatePageInfo();
       }
@@ -903,7 +1064,7 @@
         const maxScroll = Math.max(1, container.scrollHeight - container.clientHeight);
         const charPos = charAtViewportTop();
         if (charPos !== null) {
-          const newPage = Math.max(1, Math.min(totalPages, Math.floor(charPos / CHARS_PER_PAGE) + 1));
+          const newPage = Math.max(1, Math.min(totalPages, pageOfChar(charPos)));
           if (newPage !== currentPage) {
             currentPage = newPage;
             updatePageInfo();
@@ -924,8 +1085,8 @@
         const newStart = Math.max(1, Math.min(windowStartPage + dir * Math.floor(WINDOW_PAGES / 2), Math.max(1, totalPages - WINDOW_PAGES + 1)));
         if (newStart === windowStartPage) return;
         windowStartPage = newStart;
-        const start = (windowStartPage - 1) * CHARS_PER_PAGE;
-        const end = Math.min(start + WINDOW_PAGES * CHARS_PER_PAGE, fullContent.length);
+        const start = pageStartChar(windowStartPage);
+        const end = Math.min(start + WINDOW_PAGES * charsPerPage(), fullContent.length);
         syncingScroll = true;
         textContentEl.textContent = fullContent.slice(start, end);
         if (anchor !== null && globalToLocal(anchor) !== null) {
@@ -968,7 +1129,7 @@
       async function saveReadingProgress() {
         if (!filePath || !fullContent) return;
         const topChar = charAtViewportTop();
-        const pos = Math.max(0, Math.floor(topChar !== null ? topChar : (currentPage - 1) * CHARS_PER_PAGE));
+        const pos = Math.max(0, Math.floor(topChar !== null ? topChar : pageStartChar(currentPage)));
         try {
           await invoke('save_reading_progress', {
             bookId: bookId || '',
@@ -989,7 +1150,7 @@
         if (suppressUnloadSave) return;
         if (filePath && fullContent) {
           const topChar = charAtViewportTop();
-          const pos = Math.max(0, Math.floor(topChar !== null ? topChar : (currentPage - 1) * CHARS_PER_PAGE));
+          const pos = Math.max(0, Math.floor(topChar !== null ? topChar : pageStartChar(currentPage)));
           try {
             const p = invoke('save_reading_progress', {
               bookId: bookId || '',
@@ -1013,7 +1174,7 @@
         const container = textContentEl.parentElement;
         const winChars = textContentEl.textContent.length;
         const contentH = textContentEl.scrollHeight || container.scrollHeight;
-        if (!winChars || contentH <= 0) return CHARS_PER_PAGE;
+        if (!winChars || contentH <= 0) return charsPerPageCache;
         const ratio = container.clientHeight / contentH;
         return Math.max(1, Math.round(winChars * Math.min(1, ratio)));
       }
@@ -1059,7 +1220,7 @@
         const total = Math.max(1, fullContent.length);
         const visibleChars = visibleCharCount();
         const targetChar = Math.round(progress * Math.max(0, total - visibleChars));
-        const page = Math.max(1, Math.floor(targetChar / CHARS_PER_PAGE) + 1);
+        const page = pageOfChar(targetChar);
         goToPage(page, targetChar);
       }
 
@@ -1083,9 +1244,19 @@
         if (e.deltaY > 0) nextPage(); else prevPage();
       }, { passive: false });
 
+      // 窗口尺寸 / 字号 / 行距变化后一屏字符数变了：重算页数并锚定原视口顶部字符（视觉不跳动）
+      function onLayoutChanged() {
+        if (!fullContent) return;
+        const anchorChar = viewportTopChar();
+        recalcTotalPages();
+        const clamped = Math.min(anchorChar, Math.max(0, fullContent.length - 1));
+        goToPage(pageOfChar(clamped), clamped);
+      }
+
+      let resizeTimer = null;
       window.addEventListener('resize', () => {
-        // 窗口尺寸变化后每行字数变了，重新根据当前视口顶部字符同步进度
-        updateCustomScrollbar();
+        if (resizeTimer) return;
+        resizeTimer = setTimeout(() => { resizeTimer = null; onLayoutChanged(); }, 120);
       });
 
       // 翻页
@@ -1133,9 +1304,9 @@
         let target = topChar + lines * charsPerLine();
         target = Math.max(0, Math.min(fullContent.length - 1, target));
         if (target === topChar) return; // 已到开头 / 末尾，不再重复
-        const pageOfChar = Math.floor(target / CHARS_PER_PAGE) + 1;
-        if (pageOfChar < windowStartPage || pageOfChar > windowStartPage + WINDOW_PAGES - 1) {
-          renderWindow(Math.max(1, pageOfChar - 2), false);
+        const targetPage = pageOfChar(target);
+        if (targetPage < windowStartPage || targetPage > windowStartPage + WINDOW_PAGES - 1) {
+          renderWindow(Math.max(1, targetPage - 2), false);
         }
         const pos = scrollTopForChar(target);
         if (pos !== null) {
@@ -1143,7 +1314,7 @@
           textContentEl.parentElement.scrollTop = pos;
           syncingScroll = false;
         }
-        currentPage = pageOfChar;
+        currentPage = targetPage;
         suppressScrollSyncUntil = Date.now() + 250;
         updatePageInfo();
       }
@@ -1193,7 +1364,7 @@
         try {
           // 记录用户点击时的实际位置：当前视口顶部的全局字符位置
           const topChar = charAtViewportTop();
-          const chPos = (topChar !== null && topChar >= 0) ? Math.floor(topChar) : (currentPage - 1) * CHARS_PER_PAGE;
+          const chPos = (topChar !== null && topChar >= 0) ? Math.floor(topChar) : pageStartChar(currentPage);
           // 从文件树打开的书没有 bookId，传空串让后端按 filePath 查找/登记
           await invoke('add_bookmark', {
             bookId: bookId || '',
@@ -1232,7 +1403,7 @@
       function bookmarkStartChar(m) {
         const pos = m.position ? parseInt(m.position, 10) : NaN;
         if (!isNaN(pos) && pos >= 0) return Math.min(pos, fullContent.length);
-        return Math.max(0, (m.page - 1) * CHARS_PER_PAGE);
+        return pageStartChar(m.page);
       }
 
       function bookmarkSnippet(m) {
@@ -1263,7 +1434,7 @@
           el.addEventListener('click', () => {
             const pos = parseInt(el.dataset.pos, 10);
             if (!isNaN(pos)) {
-              const page = Math.floor(pos / CHARS_PER_PAGE) + 1;
+              const page = pageOfChar(pos);
               goToPage(page, pos);
               bookmarkPanel.style.display = 'none';
             }
@@ -1331,6 +1502,60 @@
         bookmarkPanel.style.display = 'none';
       });
 
+      /* ================= 收藏夹浮窗（顶部 🗂️ 打开已收藏的目录） ================= */
+      const btnFavorites = document.getElementById('btn-favorites');
+      const favoritesPanel = document.getElementById('favorites-panel');
+      const favoritesListEl = document.getElementById('favorites-list');
+      const btnCloseFavorites = document.getElementById('btn-close-favorites');
+
+      function renderFavoritesPanel() {
+        if (!dirFavorites.length) {
+          favoritesListEl.innerHTML = '<div class="bookmark-empty">还没有收藏的目录<br />在左侧下区标题旁点 ☆ 收藏当前目录</div>';
+          return;
+        }
+        const active = activeDirPath();
+        favoritesListEl.innerHTML = dirFavorites.map((p, i) => `
+          <div class="fav-panel-item${p === active ? ' active' : ''}" data-fav-path="${escapeHtml(p)}" title="${escapeHtml(p)}">
+            <span class="fav-star">★</span>
+            <span class="fav-label">${escapeHtml(p)}</span>
+            <button class="fav-remove" data-fav-index="${i}" title="删除收藏">✕</button>
+          </div>`).join('');
+        favoritesListEl.querySelectorAll('.fav-panel-item').forEach((el) => {
+          el.addEventListener('click', (e) => {
+            if (e.target.closest('.fav-remove')) return;
+            favoritesPanel.style.display = 'none';
+            gotoFavoriteDir(el.dataset.favPath);
+          });
+        });
+        favoritesListEl.querySelectorAll('.fav-remove').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            removeFavorite(parseInt(btn.dataset.favIndex, 10));
+            renderFavoritesPanel();
+          });
+        });
+      }
+
+      btnFavorites.addEventListener('click', () => {
+        if (favoritesPanel.style.display === 'none') {
+          favoritesPanel.style.display = 'block';
+          renderFavoritesPanel();
+        } else {
+          favoritesPanel.style.display = 'none';
+        }
+      });
+
+      btnCloseFavorites.addEventListener('click', () => {
+        favoritesPanel.style.display = 'none';
+      });
+
+      // 点击浮窗外部关闭（收藏夹）
+      document.addEventListener('mousedown', (e) => {
+        if (favoritesPanel.style.display === 'none') return;
+        if (favoritesPanel.contains(e.target) || btnFavorites.contains(e.target)) return;
+        favoritesPanel.style.display = 'none';
+      });
+
       btnSettings.addEventListener('click', () => {
         settingsPanel.style.display = 'flex';
       });
@@ -1370,7 +1595,8 @@
         lineHeight: 1.8,
         bg: '#ffffff',
         fg: '#333333',
-        scheme: 'light'
+        scheme: 'light',
+        keepLineBreaks: false
       };
 
       function saveSettings() {
@@ -1454,6 +1680,9 @@
         textContentEl.style.fontFamily = FONT_FAMILIES[readSettings.font] || FONT_FAMILIES.serif;
         textContentEl.style.fontWeight = readSettings.bold ? 'bold' : 'normal';
         document.getElementById('btn-bold-toggle').classList.toggle('active', !!readSettings.bold);
+        document.getElementById('btn-keep-breaks').classList.toggle('active', !!readSettings.keepLineBreaks);
+        document.getElementById('keep-breaks-hint').textContent = readSettings.keepLineBreaks
+          ? '开启：按文件原本的硬回车排版' : '关闭：智能重排（自动折行）';
         document.getElementById('font-size-value').textContent = fontSize + 'px';
         markActiveFont(readSettings.font);
         document.getElementById('line-height').value = lineHeight;
@@ -1493,13 +1722,38 @@
         saveSettings();
       });
 
-      // 字体大小控制
+      // 保留原文换行开关：切换排版方式并立即重新排版当前书籍（保持视口顶部字符位置）
+      document.getElementById('btn-keep-breaks').addEventListener('click', (e) => {
+        readSettings.keepLineBreaks = !readSettings.keepLineBreaks;
+        e.currentTarget.classList.toggle('active', readSettings.keepLineBreaks);
+        document.getElementById('keep-breaks-hint').textContent = readSettings.keepLineBreaks
+          ? '开启：按文件原本的硬回车排版' : '关闭：智能重排（自动折行）';
+        saveSettings();
+        if (lastRawContent && fullContent) {
+          const anchorChar = viewportTopChar();
+          const content = readSettings.keepLineBreaks
+            ? keepLineBreaksText(lastRawContent)
+            : reflowText(lastRawContent);
+          fullContent = content;
+          fullContentNorm = normalizeTraditional(content);
+          // 先渲染第一屏 DOM 再实测一屏字符数（排版方式不同，行高/行数都变了）
+          totalPages = 1;
+          windowStartPage = 1;
+          renderWindow(windowStartPage, true);
+          recalcTotalPages();
+          const clamped = Math.min(anchorChar, Math.max(0, content.length - 1));
+          goToPage(pageOfChar(clamped), clamped);
+        }
+      });
+
+      // 字体大小控制（改字号后一屏行数变化，重新按一屏计算页数）
       document.getElementById('btn-font-increase').addEventListener('click', () => {
         fontSize = Math.min(32, fontSize + 2);
         readSettings.fontSize = fontSize;
         textContentEl.style.fontSize = fontSize + 'px';
         document.getElementById('font-size-value').textContent = fontSize + 'px';
         saveSettings();
+        onLayoutChanged();
       });
 
       document.getElementById('btn-font-decrease').addEventListener('click', () => {
@@ -1509,15 +1763,19 @@
           textContentEl.style.fontSize = fontSize + 'px';
           document.getElementById('font-size-value').textContent = fontSize + 'px';
           saveSettings();
+          onLayoutChanged();
         }
       });
 
-      // 行距控制
+      // 行距控制（拖动时实时预览，松开后重新按一屏计算页数）
+      let lineHeightDragTimer = null;
       document.getElementById('line-height').addEventListener('input', (e) => {
         lineHeight = parseFloat(e.target.value);
         readSettings.lineHeight = lineHeight;
         textContentEl.style.lineHeight = lineHeight;
         saveSettings();
+        if (lineHeightDragTimer) clearTimeout(lineHeightDragTimer);
+        lineHeightDragTimer = setTimeout(() => { lineHeightDragTimer = null; onLayoutChanged(); }, 150);
       });
 
       /* ---------- 自研色彩方块面板（HSB：色相条 + 饱和度/亮度平面） ---------- */
@@ -1739,7 +1997,7 @@
       // 高亮选中当前匹配：把 window 滚动到匹配处并选中文本
       function locateMatch(pos, query) {
         // 目标字符所在页，跳过去（goToPage 会把视口顶部锚定到 targetChar）
-        const page = Math.floor(pos / CHARS_PER_PAGE) + 1;
+        const page = pageOfChar(pos);
         goToPage(page, pos);
         // 把匹配从视口顶部再往下挪到约 45% 高度，避开位于 1/3 处的搜索浮层
         const container = textContentEl.parentElement;
@@ -1749,7 +2007,7 @@
         // 用 Selection 高亮匹配文本
         const node = textContentEl.firstChild;
         if (node && node.nodeType === Node.TEXT_NODE) {
-          const localStart = pos - (windowStartPage - 1) * CHARS_PER_PAGE;
+          const localStart = pos - pageStartChar(windowStartPage);
           if (localStart >= 0 && localStart < node.textContent.length) {
             const range = document.createRange();
             range.setStart(node, localStart);
@@ -1771,7 +2029,7 @@
         }
         searchLastPos = pos;
         searchHitCount++;
-        searchCount.textContent = `已找到（第 ${Math.floor(pos / CHARS_PER_PAGE) + 1} 页）`;
+        searchCount.textContent = `已找到（第 ${pageOfChar(pos)} 页）`;
         locateMatch(pos, query);
       }
 
@@ -1795,7 +2053,7 @@
         const q = searchInput.value;
         if (!q) return;
         // 从上一次匹配末尾继续；没有上一次则从当前位置开始
-        const from = searchLastPos >= 0 ? searchLastPos + q.length : (currentPage - 1) * CHARS_PER_PAGE;
+        const from = searchLastPos >= 0 ? searchLastPos + q.length : pageStartChar(currentPage);
         doSearch(q, from);
       }
       btnSearchNext.addEventListener('click', searchNext);
@@ -1820,7 +2078,7 @@
           return;
         }
         searchLastPos = pos;
-        searchCount.textContent = `已找到（第 ${Math.floor(pos / CHARS_PER_PAGE) + 1} 页）`;
+        searchCount.textContent = `已找到（第 ${pageOfChar(pos)} 页）`;
         locateMatch(pos, q);
       }
       const btnSearchPrev = document.getElementById('btn-search-prev');
@@ -1853,6 +2111,7 @@
         // Escape：优先关浮层，其次返回书架
         if (e.key === 'Escape') {
           if (searchPanel.style.display !== 'none') { closeSearch(); return; }
+          if (favoritesPanel.style.display !== 'none') { favoritesPanel.style.display = 'none'; return; }
           if (bookmarkPanel.style.display !== 'none') { bookmarkPanel.style.display = 'none'; return; }
           btnBack.click();
           return;
@@ -1876,6 +2135,11 @@
         if (NAV_KEYS[e.key]) stopNavRepeat();
       });
       window.addEventListener('blur', stopNavRepeat);
+
+      // 收藏当前目录：点击 ⭐ 切换收藏状态
+      btnFavoriteDir.addEventListener('click', toggleCurrentDirFavorite);
+      loadDirFavorites();
+      syncFavoriteButton();
 
       // 初始化加载
       loadBook();
