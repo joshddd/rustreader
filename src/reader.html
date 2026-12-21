@@ -14,8 +14,15 @@
         <button class="btn-back" id="btn-back">← 返回书架</button>
         <button class="btn-icon btn-favorites" id="btn-favorites" title="收藏夹（已收藏的目录）">🗂️</button>
         <button class="btn-icon btn-tree-toggle" id="btn-tree-toggle" title="收起目录树">«</button>
-        <h1 class="book-title" id="book-title">加载中...</h1>
+        <div class="header-title">
+          <h1 class="book-title" id="book-title">加载中...</h1>
+          <div class="title-status" id="title-status">
+            <span class="page-info" id="page-info">第 1 / ? 页</span>
+            <span class="encoding-info" id="encoding-info" title="当前文本编码">编码: 检测中...</span>
+          </div>
+        </div>
         <div class="header-actions">
+          <button class="btn-icon btn-shelf" id="btn-shelf" title="加入书架">📚</button>
           <button class="btn-icon" id="btn-search" title="查找 (Ctrl+F)">🔍</button>
           <button class="btn-icon btn-bookmark-add" id="btn-bookmark" title="添加书签">🔖</button>
           <button class="btn-icon btn-bookmark-list" id="btn-bookmark-list" title="查看书签">🔖</button>
@@ -84,7 +91,6 @@
             <span class="tree-zone-title-text" id="tree-current-dir">当前目录</span>
             <button class="btn-tree-action btn-favorite" id="btn-favorite-dir" type="button" title="收藏当前目录">☆</button>
           </div>
-          <div class="fav-list" id="fav-list" style="display: none;"></div>
           <div class="file-list" id="file-list"></div>
         </div>
 
@@ -110,16 +116,6 @@
         <div class="custom-scrollbar-thumb" id="custom-scrollbar-thumb"></div>
       </div>
       </div><!-- /reader-body -->
-
-      <!-- 底部控制栏（在布局主体之外，横跨整个窗口底部） -->
-      <footer class="reader-footer" id="footer">
-        <div class="page-controls">
-          <button class="btn-page" id="btn-prev">上一页</button>
-          <span class="page-info" id="page-info">第 1 / ? 页</span>
-          <button class="btn-page" id="btn-next">下一页</button>
-        </div>
-        <div class="encoding-info" id="encoding-info" title="当前文本编码">编码: 检测中...</div>
-      </footer>
 
       <!-- 设置面板 -->
       <div class="settings-panel" id="settings-panel" style="display: none;">
@@ -306,6 +302,8 @@
       let currentPage = 1;              // 当前阅读页（以一屏字符数切分）
       let totalPages = 1;
       let windowStartPage = 1;          // 当前 DOM 窗口的第一页
+      let windowCharStart = 0;          // 当前 DOM 窗口的实际起始字符（渲染时记录，避免 charsPerPage 漂移导致判定错位）
+      let windowCharEnd = 0;            // 当前 DOM 窗口的实际结束字符
       let fontSize = 16;
       let lineHeight = 1.8;
       let currentEncoding = 'auto';
@@ -327,7 +325,6 @@
       const treeZoneTop = document.querySelector('.tree-zone-top');
       const treeZoneBottom = document.querySelector('.tree-zone-bottom');
       const treeCurrentDirEl = document.getElementById('tree-current-dir');
-      const favListEl = document.getElementById('fav-list');
       const btnFavoriteDir = document.getElementById('btn-favorite-dir');
 
       let fileTreeData = null;       // 当前扫描结果（节点数组）
@@ -372,33 +369,10 @@
         btnFavoriteDir.title = isFav ? '取消收藏当前目录' : '收藏当前目录';
       }
 
-      // 渲染收藏列表（无收藏时隐藏整个容器）
+      // 收藏列表只在顶部 🗂️ 收藏夹浮窗中显示（下区不再铺开所有收藏夹名，
+      // 避免占用文件列表空间）；保留此函数以便调用点统一刷新 ☆ 状态
       function renderFavorites() {
-        if (!dirFavorites.length) {
-          favListEl.style.display = 'none';
-          favListEl.innerHTML = '';
-          return;
-        }
-        favListEl.style.display = 'block';
-        const active = activeDirPath();
-        favListEl.innerHTML = dirFavorites.map((p, i) => `
-          <div class="fav-item${p === active ? ' active' : ''}" data-fav-path="${escapeHtml(p)}" title="${escapeHtml(p)}">
-            <span class="fav-star">★</span>
-            <span class="fav-label">${escapeHtml(p)}</span>
-            <button class="fav-remove" data-fav-index="${i}" title="删除收藏">✕</button>
-          </div>`).join('');
-        favListEl.querySelectorAll('.fav-item').forEach((el) => {
-          el.addEventListener('click', (e) => {
-            if (e.target.closest('.fav-remove')) return;
-            gotoFavoriteDir(el.dataset.favPath);
-          });
-        });
-        favListEl.querySelectorAll('.fav-remove').forEach((btn) => {
-          btn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            removeFavorite(parseInt(btn.dataset.favIndex, 10));
-          });
-        });
+        syncFavoriteButton();
       }
 
       function removeFavorite(index) {
@@ -441,7 +415,10 @@
         try {
           if (currentTreeDir) localStorage.setItem(FT_DIR_KEY, currentTreeDir);
           localStorage.setItem(FT_EXPANDED_KEY, JSON.stringify(Array.from(treeExpanded)));
+          // 下区当前目录：根目录用 '' 表示，须同步清除旧值，否则旧子目录残留在
+          // localStorage，打开文件重载页面后又被恢复成上一次的子目录。
           if (currentDirPath) localStorage.setItem(FT_CUR_DIR_KEY, currentDirPath);
+          else localStorage.removeItem(FT_CUR_DIR_KEY);
         } catch (e) { /* 存储不可用时忽略 */ }
       }
 
@@ -460,6 +437,31 @@
         }
       }
 
+      /* 让书名精确居中于「正文阅读区」（去掉左侧文件树后的区域），
+         而不是整个窗口；状态信息跟随在书名右侧 */
+      const headerTitleEl = document.querySelector('.header-title');
+      const readerContentEl = document.getElementById('content');
+      function syncTitleCenter() {
+        if (!headerTitleEl || !readerContentEl || !bookTitleEl) return;
+        // 1) 先复位上一次偏移再测量，避免 margin 残留污染本次 dx
+        headerTitleEl.style.marginLeft = '0px';
+        const contentRect = readerContentEl.getBoundingClientRect();
+        const titleRect = bookTitleEl.getBoundingClientRect();
+        const targetCenter = contentRect.left + contentRect.width / 2;
+        const currentCenter = titleRect.left + titleRect.width / 2;
+        let dx = Math.round(targetCenter - currentCenter);
+        // 2) 钳制：标题中心不得进入左右按钮区（各留 260px），
+        //    否则标题会滑到窗口边缘并遮住 .header-actions
+        const headerRect = headerTitleEl.parentElement.getBoundingClientRect();
+        const maxDx = Math.max(0, headerRect.width / 2 - 260);
+        if (dx > maxDx) dx = maxDx;
+        if (dx < -maxDx) dx = -maxDx;
+        // 3) 用 margin-left 偏移，不用 transform：
+        //    transform 会创建层叠上下文并盖住 z-index 设定的 .header-actions，
+        //    margin 只是把 flex 子项整体平移，actions 始终保持在标题之上
+        if (dx) headerTitleEl.style.marginLeft = dx + 'px';
+      }
+
       // 恢复上次侧边栏宽度
       try {
         const savedW = parseInt(localStorage.getItem(FT_WIDTH_KEY), 10);
@@ -475,6 +477,7 @@
         btnTreeToggle.textContent = collapsed ? '»' : '«';
         btnTreeToggle.title = collapsed ? '展开目录树' : '收起目录树';
         try { localStorage.setItem(FT_COLLAPSED_KEY, collapsed ? '1' : '0'); } catch (e) { /* ignore */ }
+        syncTitleCenter();
       }
 
       btnTreeToggle.addEventListener('click', () => {
@@ -494,6 +497,7 @@
         function onMove(ev) {
           const w = Math.min(480, Math.max(200, startW + ev.clientX - startX));
           fileTreePanel.style.width = w + 'px';
+          syncTitleCenter();
         }
         function onUp() {
           document.removeEventListener('mousemove', onMove);
@@ -504,31 +508,47 @@
         document.addEventListener('mouseup', onUp);
       });
 
-      // 恢复上次上下区比例（上区占侧边栏内容的比例，0.2~0.8）
+      // 上下区高度：上区用 flex-basis 固定像素高度，下区自动占剩余空间
+      // 比例以“上区占可调区域（面板总高 − 固定头部/搜索框/分隔条/状态区）的份额”表示，
+      // 固定区不参与分配，避免拖拽时分隔条跳变。
+      const SPLITTER_H = 5; // .tree-splitter 高度
       function applyTreeRatio(ratio) {
-        if (!ratio || ratio < 0.2 || ratio > 0.8) return;
-        treeZoneTop.style.flex = '0 0 ' + (ratio * 100) + '%';
+        if (!ratio || ratio < 0.15 || ratio > 0.85) return;
+        const fixedH = fileTreePanel.offsetHeight
+          - treeZoneTop.offsetHeight - treeZoneBottom.offsetHeight - SPLITTER_H;
+        const avail = fileTreePanel.offsetHeight - fixedH - SPLITTER_H;
+        if (avail <= 0) return;
+        const topH = Math.round(Math.min(0.85, Math.max(0.15, ratio)) * avail);
+        treeZoneTop.style.flex = '0 0 ' + topH + 'px';
         treeZoneBottom.style.flex = '1 1 auto';
       }
+      // 恢复上次上下区比例（0.15~0.85）
       try {
         applyTreeRatio(parseFloat(localStorage.getItem(FT_TOP_RATIO_KEY)));
       } catch (e) { /* ignore */ }
 
-      // 拖动上下分隔条调整比例
+      // 拖动上下分隔条调整比例：直接按分隔条起始像素位置 + 鼠标位移换算上区高度，
+      // 不用上区顶边 offsetTop，避免首次移动就跳到固定位置、光标与分隔条错位一个上区高度。
       treeSplitter.addEventListener('mousedown', (e) => {
         e.preventDefault();
         const startY = e.clientY;
-        const panelH = fileTreePanel.offsetHeight;
+        const startTopH = treeZoneTop.offsetHeight;
+        const fixedH = fileTreePanel.offsetHeight
+          - startTopH - treeZoneBottom.offsetHeight - SPLITTER_H;
+        const avail = fileTreePanel.offsetHeight - fixedH - SPLITTER_H;
         function onMove(ev) {
-          const ratio = (treeZoneTop.offsetTop + (ev.clientY - startY)) / panelH;
-          applyTreeRatio(Math.min(0.8, Math.max(0.2, ratio)));
+          if (avail <= 0) return;
+          const ratio = (startTopH + (ev.clientY - startY)) / avail;
+          applyTreeRatio(Math.min(0.85, Math.max(0.15, ratio)));
         }
         function onUp() {
           document.removeEventListener('mousemove', onMove);
           document.removeEventListener('mouseup', onUp);
-          try {
-            localStorage.setItem(FT_TOP_RATIO_KEY, String(treeZoneTop.offsetHeight / fileTreePanel.offsetHeight));
-          } catch (e) { /* ignore */ }
+          if (avail > 0) {
+            try {
+              localStorage.setItem(FT_TOP_RATIO_KEY, String(treeZoneTop.offsetHeight / avail));
+            } catch (err) { /* ignore */ }
+          }
         }
         document.addEventListener('mousemove', onMove);
         document.addEventListener('mouseup', onUp);
@@ -568,10 +588,15 @@
             fileTreeStatus.textContent = '';
             return;
           }
-          // 恢复上次下区显示的目录（若仍在扫描结果中），否则显示根目录
-          if (currentDirPath === currentTreeDir) currentDirPath = ''; // 根目录用空字符串表示
-          if (currentDirPath && !findNodeByPath(fileTreeData, currentDirPath)) {
-            currentDirPath = '';
+          // 下区当前目录：仅当处于恢复流程且待恢复目录有效时才恢复，
+          // 否则显示根目录（避免旧子目录在扫描前被误判为根目录重置）。
+          if (window.__pendingRestoreDir) {
+            // 恢复值必须命中且为目录节点（文件 path 也能命中 findNodeByPath，
+            // 但文件没有子项，下区会显示“没有可读文件”）
+            const restored = findNodeByPath(fileTreeData, window.__pendingRestoreDir);
+            currentDirPath = restored && restored.is_dir ? window.__pendingRestoreDir : '';
+          } else if (currentDirPath === currentTreeDir) {
+            currentDirPath = ''; // 根目录用空字符串表示
           }
           renderFileTree();
           renderFileList();
@@ -631,9 +656,10 @@
         return out;
       }
 
-      // 上区：只渲染目录结构（文件节点不进入上区）
+      // 上区：只渲染目录结构（文件节点不进入上区）。无论是否搜索，
+      // 顶层都必须过滤掉文件节点，否则文件会被当作目录行渲染并可点击切换下区。
       function filterDirNodes(nodes) {
-        if (!treeSearchKeyword) return nodes;
+        if (!treeSearchKeyword) return (nodes || []).filter((n) => n.is_dir);
         return filterNodes(nodes).filter((n) => n.is_dir);
       }
 
@@ -715,10 +741,10 @@
           return;
         }
 
-        // 下区只显示当前目录本层的 txt 文件（子目录不出现在下区，只能通过上区切换）
-        const files = getCurrentDirChildren().filter((c) => !c.is_dir && c.name.toLowerCase().endsWith('.txt'));
+        // 下区显示当前目录本层的可读文件（子目录不出现在下区，只能通过上区切换）
+        const files = getCurrentDirChildren().filter((c) => !c.is_dir && isReadableFile(c.name));
         if (files.length === 0) {
-          fileListEl.innerHTML = '<div class="file-list-empty">该目录下没有 txt 文件（子目录请在上方目录树中打开）</div>';
+          fileListEl.innerHTML = '<div class="file-list-empty">该目录下没有可读文件（子目录请在上方目录树中打开）</div>';
           return;
         }
         const frag = document.createDocumentFragment();
@@ -737,20 +763,33 @@
         }
       }
 
-      // 下区文件行：点击打开阅读（仅 txt 文件进入下区）
+      // 可读文件扩展名（与后端 SUPPORTED_EXTS 保持一致）
+      const READABLE_EXTS = ['txt', 'html', 'htm', 'doc', 'docx', 'epub', 'mobi', 'pdf'];
+      function isReadableFile(name) {
+        const ext = name.split('.').pop().toLowerCase();
+        return READABLE_EXTS.includes(ext);
+      }
+
+      // 下区文件行：点击打开阅读（可读文件进入下区）
       function buildFileListItem(node) {
         const el = document.createElement('div');
         el.className = 'file-list-item';
         el.title = node.path;
         el.dataset.filePath = node.path;
-        el.innerHTML = `<span class="tree-icon">📄</span><span class="tree-label">${escapeHtml(node.name)}</span>`;
+        el.innerHTML = `<span class="tree-icon">${fileIcon(node.name)}</span><span class="tree-label">${escapeHtml(node.name)}</span>`;
         el.addEventListener('click', () => openTreeFile(node));
         return el;
       }
 
       function fileIcon(name) {
         const ext = name.split('.').pop().toLowerCase();
-        return ext === 'txt' ? '📄' : ext === 'epub' ? '📕' : ext === 'mobi' ? '📗' : ext === 'pdf' ? '📕' : '📄';
+        if (ext === 'txt') return '📄';
+        if (ext === 'html' || ext === 'htm') return '🌐';
+        if (ext === 'doc' || ext === 'docx') return '📘';
+        if (ext === 'epub') return '📕';
+        if (ext === 'mobi') return '📗';
+        if (ext === 'pdf') return '📕';
+        return '📄';
       }
 
       function escapeHtml(s) {
@@ -771,11 +810,11 @@
         });
       }
 
-      // 点击文件打开阅读（仅 txt 真正可读；epub/mobi/pdf 提示）
+      // 点击文件打开阅读（txt/html/doc/docx/epub 可读；mobi/pdf 暂提示）
       async function openTreeFile(node) {
         const ext = node.name.split('.').pop().toLowerCase();
-        if (ext !== 'txt') {
-          alert('「' + node.name + '」为 ' + ext.toUpperCase() + ' 格式，当前版本仅支持 TXT 阅读，EPUB / MOBI / PDF 解析开发中');
+        if (!['txt', 'html', 'htm', 'doc', 'docx', 'epub'].includes(ext)) {
+          alert('「' + node.name + '」为 ' + ext.toUpperCase() + ' 格式，解析开发中');
           return;
         }
         fileTreeStatus.textContent = '正在打开 ' + node.name + '...';
@@ -893,14 +932,19 @@
         return out;
       }
 
-      // 加载书籍内容
+      // 加载书籍内容：txt 走编码检测；html/doc/docx/epub 走统一抽取（忽略编码切换）
       async function loadBook(encoding) {
         try {
+          const ext = (filePath || '').split('.').pop().toLowerCase();
           let result;
-          if (encoding && encoding !== 'auto') {
-            result = await invoke('read_txt_file_with_encoding', { filePath, encoding });
+          if (ext === 'txt') {
+            if (encoding && encoding !== 'auto') {
+              result = await invoke('read_txt_file_with_encoding', { filePath, encoding });
+            } else {
+              result = await invoke('read_txt_file', { filePath });
+            }
           } else {
-            result = await invoke('read_txt_file', { filePath });
+            result = await invoke('read_book_file', { filePath });
           }
 
           // 兼容旧返回格式（纯字符串）
@@ -921,10 +965,12 @@
 
           loadingEl.style.display = 'none';
           textContentEl.style.display = 'block';
-          encodingInfo.textContent = '编码: ' + usedEncoding + '  ·  ' + (filePath || '');
+          encodingInfo.textContent = '编码: ' + usedEncoding;
+          encodingInfo.title = '文本编码: ' + usedEncoding + (filePath ? '\n文件: ' + filePath : '');
 
           // 先渲染第一屏 DOM 以便实测一屏字符数，再按新分页计算总页数
           renderWindow(windowStartPage, true);
+          measureCharsPerPage();
           recalcTotalPages();
 
           // 有上次阅读位置则跳回该位置（用精确字符位置，旧的 restorePage 按固定字数计算已作废），否则从第 1 页顶部开始
@@ -941,15 +987,21 @@
 
       /* ---------- 精确字符锚定（Range API） ---------- */
 
-      // 一页 = 一屏：用当前窗口内容按"视口高度 / 内容总高度"实测一屏字符数
-      // （DOM 未渲染或无内容时返回上次测量的缓存值，避免窗口外计算塌陷）
-      function charsPerPage() {
+      // 一页 = 一屏：实测一屏字符数（视口高度 / 内容总高度 × 窗口字符数）。
+      // 只在布局变化时重新测量（measureCharsPerPage），平时冻结缓存值：
+      // 旧实现每次调用都重新测量并覆盖缓存，totalPages 与 currentPage 用不同
+      // 测量值计算，出现"3378 / 3119"页码超界、末端窗口切分不到真正末尾等问题
+      function measureCharsPerPage() {
         const container = textContentEl.parentElement;
         const winChars = textContentEl.textContent.length;
         const contentH = textContentEl.scrollHeight || container.scrollHeight;
         if (!winChars || contentH <= 0 || container.clientHeight <= 0) return charsPerPageCache;
         const ratio = Math.min(1, container.clientHeight / contentH);
         charsPerPageCache = Math.max(50, Math.round(winChars * ratio));
+        return charsPerPageCache;
+      }
+
+      function charsPerPage() {
         return charsPerPageCache;
       }
 
@@ -967,11 +1019,11 @@
       }
 
       // 把全局字符位置 pos 映射到当前窗口内的局部偏移（不在窗口内返回 null）
+      // 用渲染时记录的实际窗口范围，而不是重新测量 charsPerPage() ——
+      // 每次测量都会漂移，用不同基准判定会导致 scrollTopForChar 偶尔返回 null
       function globalToLocal(pos) {
-        const start = pageStartChar(windowStartPage);
-        const end = Math.min(start + WINDOW_PAGES * charsPerPage(), fullContent.length);
-        if (pos < start || pos >= end) return null;
-        return pos - start;
+        if (pos < windowCharStart || pos >= windowCharEnd) return null;
+        return pos - windowCharStart;
       }
 
       // 全局字符位置 -> 像素 scrollTop（精确：Range.getClientRects() 实测）
@@ -979,7 +1031,7 @@
         const local = globalToLocal(globalPos);
         if (local === null) return null;
         const node = textContentEl.firstChild;
-        if (!node || node.nodeType !== Node.TEXT_NODE) return null;
+        if (!node || node.nodeType !== Node.TEXT_NODE || node.textContent.length === 0) return null;
         const range = document.createRange();
         range.setStart(node, Math.min(local, node.textContent.length - 1));
         range.collapse(true);
@@ -990,26 +1042,43 @@
         return container.scrollTop + (rect.top - containerRect.top);
       }
 
-      // 当前视口顶部对应的全局字符位置（精确：caretRangeFromPoint 逐行二分）
+      // 当前视口顶部对应的全局字符位置（精确：Range.getClientRects() 二分定位）
+      // 旧实现逐 2px 调用 caretRangeFromPoint，WebView2 每次都要重算布局，
+      // 宽窗口上千次调用会卡几秒。二分法只需约 14 次 getClientRects()：
+      // 找到第一个字符矩形顶边落入视口顶部 y 附近的字符
       function charAtViewportTop() {
         const container = textContentEl.parentElement;
         const rect = container.getBoundingClientRect();
         const node = textContentEl.firstChild;
-        if (!node || node.nodeType !== Node.TEXT_NODE) return null;
-        const text = node.textContent;
-        // 在视口顶部 y 附近逐个探测字符边界（从左到右取第一个落入视口顶部的字符）
+        if (!node || node.nodeType !== Node.TEXT_NODE || node.textContent.length === 0) return null;
         const y = rect.top + 2;
-        for (let x = rect.left + 1; x < rect.right; x += 2) {
-          let r = null;
-          try { r = document.caretRangeFromPoint(x, y); } catch (e) { r = null; }
-          if (r && r.startContainer === node) {
-            return pageStartChar(windowStartPage) + r.startOffset;
-          }
+        const range = document.createRange();
+        // 字符矩形顶边是否已进入视口顶部 y 附近（在该行内则返回 true）
+        const topIsAbove = (offset) => {
+          range.setStart(node, Math.min(offset, node.textContent.length - 1));
+          range.collapse(true);
+          const r = range.getClientRects()[0];
+          return !!r && r.top <= y;
+        };
+        // 顶边随 offset 单调不减：二分找第一个 top <= y 的字符
+        let lo = 0, hi = node.textContent.length - 1, found = -1;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          if (topIsAbove(mid)) { found = mid; hi = mid - 1; } else { lo = mid + 1; }
         }
+        if (found >= 0) return windowCharStart + found;
         // 兜底：按比例估算（仅在探测全部失败时用）
         const maxScroll = Math.max(1, container.scrollHeight - container.clientHeight);
-        const windowLen = Math.min(WINDOW_PAGES * charsPerPage(), fullContent.length - pageStartChar(windowStartPage));
-        return pageStartChar(windowStartPage) + (container.scrollTop / maxScroll) * windowLen;
+        return windowCharStart + (container.scrollTop / maxScroll) * textContentEl.textContent.length;
+      }
+
+      // 视口顶部字符位置的纯算术估算（scrollTop 比例 × 窗口字符数）：
+      // 不做 DOM 探测，供页码显示 / 滚动条位置等高频热路径使用，精度足够；
+      // 需要精确锚定的场景（窗口滑动、保存进度、书签、搜索）仍用 charAtViewportTop()
+      function estimateTopChar() {
+        const container = textContentEl.parentElement;
+        const maxScroll = Math.max(1, container.scrollHeight - container.clientHeight);
+        return windowCharStart + (container.scrollTop / maxScroll) * textContentEl.textContent.length;
       }
 
       // 渲染以 startPage 为起始的 WINDOW_PAGES 页窗口
@@ -1017,6 +1086,8 @@
         windowStartPage = Math.max(1, Math.min(startPage, Math.max(1, totalPages - WINDOW_PAGES + 1)));
         const start = pageStartChar(windowStartPage);
         const end = Math.min(start + WINDOW_PAGES * charsPerPage(), fullContent.length);
+        windowCharStart = start;
+        windowCharEnd = end;
         syncingScroll = true;
         textContentEl.textContent = fullContent.slice(start, end);
         if (scrollToTop) {
@@ -1035,18 +1106,23 @@
         // 目标字符所在页（保证窗口能覆盖到）
         const targetPage = pageOfChar(charPos);
         const desiredStart = Math.max(1, targetPage - 2);
-        const winEnd = windowStartPage + WINDOW_PAGES - 1;
-        if (targetPage < windowStartPage || targetPage > winEnd) {
+        // 用实际窗口范围判定：targetPage 可能被冻结基准算到末端页外，窗口末端比满窗口短
+        if (charPos < windowCharStart || charPos >= windowCharEnd) {
           renderWindow(desiredStart, false);
         }
         const target = scrollTopForChar(charPos);
+        syncingScroll = true;
         if (target !== null) {
-          syncingScroll = true;
           textContentEl.parentElement.scrollTop = target;
-          syncingScroll = false;
+        } else {
+          // 锚定失败时按目标字符在窗口内的比例兜底（否则 scrollTop 停在 0，滑块跳回顶部）
+          const maxScroll = Math.max(0, textContentEl.parentElement.scrollHeight - textContentEl.parentElement.clientHeight);
+          const ratio = Math.min(1, Math.max(0, (charPos - windowCharStart) / Math.max(1, windowCharEnd - windowCharStart)));
+          textContentEl.parentElement.scrollTop = ratio * maxScroll;
         }
-        // 重新根据滚动位置修正页码
-        currentPage = targetPage;
+        syncingScroll = false;
+        // 重新根据滚动位置修正页码（钳制到总页数内，避免冻结基准算出超界页码）
+        currentPage = Math.max(1, Math.min(totalPages, targetPage));
         suppressScrollSyncUntil = Date.now() + 250;
         updatePageInfo();
       }
@@ -1062,7 +1138,7 @@
         if (Date.now() < suppressScrollSyncUntil) return;
         const container = textContentEl.parentElement;
         const maxScroll = Math.max(1, container.scrollHeight - container.clientHeight);
-        const charPos = charAtViewportTop();
+        const charPos = estimateTopChar();
         if (charPos !== null) {
           const newPage = Math.max(1, Math.min(totalPages, pageOfChar(charPos)));
           if (newPage !== currentPage) {
@@ -1081,12 +1157,14 @@
 
       // 滑动窗口：先精确记录视口顶部字符，滑动后把同一字符精确滚回视口顶部（视觉零跳动）
       function slideWindow(dir) {
-        const anchor = charAtViewportTop();
+        const anchor = charAtViewportTop(); // 仅窗口滑动时做一次精确探测，锚定零跳动
         const newStart = Math.max(1, Math.min(windowStartPage + dir * Math.floor(WINDOW_PAGES / 2), Math.max(1, totalPages - WINDOW_PAGES + 1)));
         if (newStart === windowStartPage) return;
         windowStartPage = newStart;
         const start = pageStartChar(windowStartPage);
         const end = Math.min(start + WINDOW_PAGES * charsPerPage(), fullContent.length);
+        windowCharStart = start;
+        windowCharEnd = end;
         syncingScroll = true;
         textContentEl.textContent = fullContent.slice(start, end);
         if (anchor !== null && globalToLocal(anchor) !== null) {
@@ -1094,6 +1172,13 @@
           if (target !== null) {
             textContentEl.parentElement.scrollTop = target;
           }
+        }
+        // 锚定失败时 scrollTop 停在 0，下一次 PageDown 会被边界检查误判为已到底而卡住；
+        // 兜底：按 scrollTop 比例把视口滚回大致位置
+        if (textContentEl.parentElement.scrollTop === 0 && anchor !== null && anchor > start) {
+          const maxScroll = Math.max(1, textContentEl.parentElement.scrollHeight - textContentEl.parentElement.clientHeight);
+          const ratio = Math.min(1, Math.max(0, (anchor - start) / Math.max(1, end - start)));
+          textContentEl.parentElement.scrollTop = ratio * maxScroll;
         }
         syncingScroll = false;
         suppressScrollSyncUntil = Date.now() + 250;
@@ -1128,7 +1213,7 @@
 
       async function saveReadingProgress() {
         if (!filePath || !fullContent) return;
-        const topChar = charAtViewportTop();
+        const topChar = estimateTopChar();
         const pos = Math.max(0, Math.floor(topChar !== null ? topChar : pageStartChar(currentPage)));
         try {
           await invoke('save_reading_progress', {
@@ -1149,8 +1234,8 @@
       window.addEventListener('beforeunload', () => {
         if (suppressUnloadSave) return;
         if (filePath && fullContent) {
-          const topChar = charAtViewportTop();
-          const pos = Math.max(0, Math.floor(topChar !== null ? topChar : pageStartChar(currentPage)));
+          const topChar = estimateTopChar();
+          const pos = Math.max(0, Math.floor(topChar));
           try {
             const p = invoke('save_reading_progress', {
               bookId: bookId || '',
@@ -1169,20 +1254,15 @@
       /* ---------- 右侧自定义滚动条（真实字符比例，与底部进度条同一逻辑） ---------- */
       const SCROLLBAR_THUMB_MIN = 40; // 滑块最小高度 px
 
-      // 估算"一屏可见字符数"：用 当前窗口字符数 × (视口高度 / 窗口内容总高度)
+      // 一屏可见字符数：直接用冻结的实测值（与分页基准一致，避免末端测量膨胀
+      // 导致滚动条拉到底后按估算反算把滑块拉回约 1/5 处）
       function visibleCharCount() {
-        const container = textContentEl.parentElement;
-        const winChars = textContentEl.textContent.length;
-        const contentH = textContentEl.scrollHeight || container.scrollHeight;
-        if (!winChars || contentH <= 0) return charsPerPageCache;
-        const ratio = container.clientHeight / contentH;
-        return Math.max(1, Math.round(winChars * Math.min(1, ratio)));
+        return charsPerPageCache;
       }
 
-      // 当前视口顶部全局字符位置（用于滚动条位置）
+      // 当前视口顶部全局字符位置（热路径：纯算术估算，不做 DOM 探测，避免每次按键卡顿）
       function viewportTopChar() {
-        const pos = charAtViewportTop();
-        return pos === null ? 0 : pos;
+        return estimateTopChar();
       }
 
       function updateCustomScrollbar() {
@@ -1191,13 +1271,15 @@
         if (trackH <= 0) return;
         const total = Math.max(1, fullContent.length);
         const visibleChars = visibleCharCount();
+        // 拖动期间锁定滑块高度与位置跟随鼠标，避免估算反算把滑块拉回去产生跳动
+        const dragging = scrollbarDragging && dragThumbH > 0;
         // 滑块高度 = 一屏可见字符 / 全书字符数，最小 40px
         const ratio = Math.max(visibleChars / total, SCROLLBAR_THUMB_MIN / Math.max(1, trackH));
-        const thumbH = Math.min(trackH - 20, Math.max(SCROLLBAR_THUMB_MIN, trackH * ratio));
+        const thumbH = dragging ? dragThumbH : Math.min(trackH - 20, Math.max(SCROLLBAR_THUMB_MIN, trackH * ratio));
         // 滑块位置 = 视口顶部字符 / (全书字符 - 一屏字符)：progress 0=开头 1=视口已到全书末尾
         const topChar = viewportTopChar();
         const maxTopChar = Math.max(1, total - visibleChars);
-        const progress = Math.max(0, Math.min(1, topChar / maxTopChar));
+        const progress = dragging ? dragProgress : Math.max(0, Math.min(1, topChar / maxTopChar));
         const maxThumbTop = Math.max(1, trackH - thumbH);
         customScrollbarThumb.style.height = thumbH + 'px';
         customScrollbarThumb.style.top = (progress * maxThumbTop) + 'px';
@@ -1214,25 +1296,46 @@
       }
 
       let scrollbarDragging = false;
+      let dragThumbH = 0;      // 拖动期间锁定的滑块高度（避免反复重算导致跳动）
+      let dragProgress = 0;    // 拖动期间滑块位置直接跟随鼠标
       function onScrollbarDrag(clientY) {
         const progress = scrollbarToProgress(clientY);
+        dragProgress = progress;
+        if (progress >= 1) {
+          // 拉到底：直接滚到真正末尾（估算的一屏字符数偏小，progress*余量到不了末尾）
+          goToEnd();
+          return;
+        }
+        if (progress <= 0) {
+          goToStart();
+          return;
+        }
         // 把视口顶部定位到 progress * (全书 - 一屏) 对应的字符
         const total = Math.max(1, fullContent.length);
         const visibleChars = visibleCharCount();
         const targetChar = Math.round(progress * Math.max(0, total - visibleChars));
         const page = pageOfChar(targetChar);
         goToPage(page, targetChar);
+        // 拖动中直接把滑块贴到鼠标位置，不等估算反算（反算会把滑块拉回去产生跳动）
+        const trackH = customScrollbar.clientHeight;
+        const maxThumbTop = Math.max(1, trackH - dragThumbH);
+        customScrollbarThumb.style.top = (progress * maxThumbTop) + 'px';
       }
 
       customScrollbar.addEventListener('mousedown', (e) => {
         e.preventDefault();
         scrollbarDragging = true;
+        // 锁定当前滑块高度，拖动期间不再重算（否则高度变化会让滑块位置跳动）
+        dragThumbH = customScrollbarThumb.offsetHeight || SCROLLBAR_THUMB_MIN;
         onScrollbarDrag(e.clientY);
         const onMove = (ev) => { if (scrollbarDragging) onScrollbarDrag(ev.clientY); };
         const onUp = () => {
           scrollbarDragging = false;
+          dragThumbH = 0;
+          dragProgress = 0;
           document.removeEventListener('mousemove', onMove);
           document.removeEventListener('mouseup', onUp);
+          updateCustomScrollbar(); // 松手后恢复按真实位置反算
         };
         document.addEventListener('mousemove', onMove);
         document.addEventListener('mouseup', onUp);
@@ -1244,10 +1347,11 @@
         if (e.deltaY > 0) nextPage(); else prevPage();
       }, { passive: false });
 
-      // 窗口尺寸 / 字号 / 行距变化后一屏字符数变了：重算页数并锚定原视口顶部字符（视觉不跳动）
+      // 窗口尺寸 / 字号 / 行距变化后一屏字符数变了：重新实测并重算页数，锚定原视口顶部字符（视觉不跳动）
       function onLayoutChanged() {
         if (!fullContent) return;
         const anchorChar = viewportTopChar();
+        measureCharsPerPage();
         recalcTotalPages();
         const clamped = Math.min(anchorChar, Math.max(0, fullContent.length - 1));
         goToPage(pageOfChar(clamped), clamped);
@@ -1256,21 +1360,67 @@
       let resizeTimer = null;
       window.addEventListener('resize', () => {
         if (resizeTimer) return;
-        resizeTimer = setTimeout(() => { resizeTimer = null; onLayoutChanged(); }, 120);
+        resizeTimer = setTimeout(() => { resizeTimer = null; onLayoutChanged(); syncTitleCenter(); }, 120);
       });
 
-      // 翻页
-      function nextPage() {
-        if (currentPage < totalPages) {
-          goToPage(currentPage + 1);
+      // 翻页：以「行」为单位相对移动一屏（保留 1 行重叠），
+      // 而不是跳到固定页边界——PageDown 的新第一行 = 上一屏的最后一行，
+      // PageUp 的新最后一行 = 上一屏的第一行，与实际看到的内容完全对应。
+      // 关键：按整行像素步长移动（可见整行数 - 1 行），不估算字符数，
+      // 避免估算偏差导致新第一行错位 1~2 行。
+      function pageBy(dir) {
+        if (!fullContent) return;
+        const container = textContentEl.parentElement;
+        const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+        // 末端窗口比满窗口短：先看窗口是否已包含全书末尾
+        const windowHasBookEnd = windowCharEnd >= fullContent.length;
+        // 只到书本顶部/底部时才停住；到窗口边缘但窗口外还有内容时要继续翻页
+        // （拖动定位后视口常停在窗口底部，旧逻辑误判为已到底导致 PageDown 无响应）
+        const atBookStart = container.scrollTop <= 0 && windowCharStart <= 0;
+        const atBookEnd = container.scrollTop >= maxScroll - 1 && windowHasBookEnd;
+        if ((dir < 0 && atBookStart) || (dir > 0 && atBookEnd)) return;
+        // 可见整行数：视口高度向下取整除以行高（未满一行不算整行）
+        const lines = Math.max(1, Math.floor(container.clientHeight / lineHeightPx()));
+        // 步长 = 可见整行数 - 1 行（保留重叠行），按行高像素精确移动
+        const stepPx = Math.max(1, (lines - 1) * lineHeightPx());
+        const targetScroll = Math.max(0, Math.min(maxScroll, container.scrollTop + dir * stepPx));
+        // 目标滚动位置超出当前窗口可达范围时，先重渲染窗口再锚定
+        // （窗口边缘时 targetScroll 被钳到 maxScroll，等于 winMaxScroll，必须重渲染）
+        const winMaxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+        const needRerender = dir > 0 ? targetScroll >= winMaxScroll - 1 : targetScroll < 1 && windowCharStart > 0;
+        if (needRerender) {
+          // 目标字符用估算即可：像素步长已精确控制行位，字符锚定只负责把新窗口滚到目标行附近
+          const topChar = estimateTopChar();
+          const targetChar = Math.max(0, Math.min(fullContent.length - 1, topChar + dir * visibleCharCount()));
+          const targetPage = pageOfChar(targetChar);
+          renderWindow(Math.max(1, targetPage - 2), false);
+          // 窗口重渲染后用字符锚定：PageDown 目标行到顶部，PageUp 目标行到底部
+          const pos = scrollTopForChar(targetChar);
+          syncingScroll = true;
+          if (pos !== null) {
+            const newMax = Math.max(0, container.scrollHeight - container.clientHeight);
+            const targetScroll2 = dir > 0 ? pos : pos - (container.clientHeight - lineHeightPx());
+            container.scrollTop = Math.max(0, Math.min(newMax, targetScroll2));
+          } else {
+            // 锚定失败时 scrollTop 停在 0，下一次 PageDown 会被边界检查误判为已到底而卡住；
+            // 兜底：按目标字符在窗口内的比例滚回大致位置
+            const newMax = Math.max(0, container.scrollHeight - container.clientHeight);
+            const ratio = Math.min(1, Math.max(0, (targetChar - windowCharStart) / Math.max(1, windowCharEnd - windowCharStart)));
+            container.scrollTop = ratio * newMax;
+          }
+          syncingScroll = false;
+        } else {
+          syncingScroll = true;
+          container.scrollTop = targetScroll;
+          syncingScroll = false;
         }
+        currentPage = Math.max(1, Math.min(totalPages, pageOfChar(estimateTopChar())));
+        suppressScrollSyncUntil = Date.now() + 250;
+        updatePageInfo();
       }
 
-      function prevPage() {
-        if (currentPage > 1) {
-          goToPage(currentPage - 1);
-        }
-      }
+      function nextPage() { pageBy(1); }
+      function prevPage() { pageBy(-1); }
 
       /* ---------- 键盘方向键移动（上下=一行，左右=5 行，PageUp/PageDown=翻页） ---------- */
       function lineHeightPx() {
@@ -1300,7 +1450,7 @@
       // 视口顶部字符移动指定行数（左右箭头用）：按字符精确锚定，窗口外先重渲染窗口
       function moveByLines(lines) {
         if (!fullContent) return;
-        const topChar = viewportTopChar();
+        const topChar = estimateTopChar();
         let target = topChar + lines * charsPerLine();
         target = Math.max(0, Math.min(fullContent.length - 1, target));
         if (target === topChar) return; // 已到开头 / 末尾，不再重复
@@ -1319,14 +1469,37 @@
         updatePageInfo();
       }
 
+      // Home：跳到文章开头（第 1 页、字符 0，视口顶部对齐）
+      function goToStart() {
+        if (!fullContent) return;
+        goToPage(1, 0);
+      }
+
+      // End：跳到文章末尾 —— 渲染最后一页窗口并滚到底部，
+      // 使最后一行贴在屏幕底部（而不是把末尾字符钉在视口顶部留大片空白）
+      function goToEnd() {
+        if (!fullContent) return;
+        const lastStart = Math.max(1, totalPages - WINDOW_PAGES + 1);
+        if (lastStart !== windowStartPage) {
+          renderWindow(lastStart, false);
+        }
+        const container = textContentEl.parentElement;
+        syncingScroll = true;
+        container.scrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
+        syncingScroll = false;
+        currentPage = totalPages;
+        suppressScrollSyncUntil = Date.now() + 250;
+        updatePageInfo();
+      }
+
       // 长按重复：初按立即执行一次，450ms 后以 90ms 间隔持续执行；到边界时停止
       const NAV_KEYS = {
         ArrowUp: { fn: () => scrollByLines(-1), atLimit: () => textContentEl.parentElement.scrollTop <= 0 },
         ArrowDown: { fn: () => scrollByLines(1), atLimit: () => { const c = textContentEl.parentElement; return c.scrollTop >= c.scrollHeight - c.clientHeight - 1; } },
-        ArrowLeft: { fn: () => moveByLines(-5), atLimit: () => viewportTopChar() <= 0 },
-        ArrowRight: { fn: () => moveByLines(5), atLimit: () => viewportTopChar() >= fullContent.length - 1 },
-        PageUp: { fn: prevPage, atLimit: () => currentPage <= 1 },
-        PageDown: { fn: nextPage, atLimit: () => currentPage >= totalPages },
+        ArrowLeft: { fn: () => moveByLines(-5), atLimit: () => estimateTopChar() <= 0 },
+        ArrowRight: { fn: () => moveByLines(5), atLimit: () => estimateTopChar() >= fullContent.length - 1 },
+        PageUp: { fn: prevPage, atLimit: () => textContentEl.parentElement.scrollTop <= 0 && windowCharStart <= 0 },
+        PageDown: { fn: nextPage, atLimit: () => { const c = textContentEl.parentElement; return c.scrollTop >= c.scrollHeight - c.clientHeight - 1 && windowCharEnd >= fullContent.length; } },
       };
       let navRepeatTimer = null, navRepeatInterval = null;
       function stopNavRepeat() {
@@ -1357,15 +1530,12 @@
         window.location.href = 'index.html';
       });
 
-      document.getElementById('btn-next').addEventListener('click', nextPage);
-      document.getElementById('btn-prev').addEventListener('click', prevPage);
-
       btnBookmark.addEventListener('click', async () => {
         try {
           // 记录用户点击时的实际位置：当前视口顶部的全局字符位置
           const topChar = charAtViewportTop();
           const chPos = (topChar !== null && topChar >= 0) ? Math.floor(topChar) : pageStartChar(currentPage);
-          // 从文件树打开的书没有 bookId，传空串让后端按 filePath 查找/登记
+          // 从文件树打开的书没有 bookId，传空串；书签按 filePath 保存，不自动入书架
           await invoke('add_bookmark', {
             bookId: bookId || '',
             filePath: filePath || '',
@@ -1740,6 +1910,7 @@
           totalPages = 1;
           windowStartPage = 1;
           renderWindow(windowStartPage, true);
+          measureCharsPerPage();
           recalcTotalPages();
           const clamped = Math.min(anchorChar, Math.max(0, content.length - 1));
           goToPage(pageOfChar(clamped), clamped);
@@ -2128,6 +2299,17 @@
           if (!e.repeat) startNavRepeat(e.key);
           return;
         }
+        // Home / End：瞬时跳到文章开头 / 末尾（不进长按重复，系统自动重复也直接响应）
+        if (e.key === 'Home') {
+          e.preventDefault();
+          goToStart();
+          return;
+        }
+        if (e.key === 'End') {
+          e.preventDefault();
+          goToEnd();
+          return;
+        }
       });
 
       // 松开方向键 / 窗口失焦时停止长按重复
@@ -2141,17 +2323,68 @@
       loadDirFavorites();
       syncFavoriteButton();
 
+      /* ================= 加入书架 ================= */
+      const btnShelf = document.getElementById('btn-shelf');
+      async function refreshShelfButton() {
+        if (!filePath) return;
+        try {
+          const onShelf = await invoke('is_book_on_shelf', { filePath });
+          btnShelf.classList.toggle('on-shelf', !!onShelf);
+          btnShelf.title = onShelf ? '已在书架中' : '加入书架';
+        } catch (e) { /* 查询失败不打断阅读 */ }
+      }
+      btnShelf.addEventListener('click', async () => {
+        if (!filePath) { alert('没有可加入书架的文件'); return; }
+        try {
+          const onShelf = await invoke('is_book_on_shelf', { filePath });
+          if (onShelf) { alert('这本书已在书架中'); return; }
+          const book = await invoke('import_book', { filePath });
+          alert('已加入书架：' + (book.title || bookTitle));
+          await refreshShelfButton();
+          // 进度立即保存一次，让书架卡片显示当前进度
+          await saveReadingProgress();
+        } catch (e) {
+          alert('加入书架失败: ' + e);
+        }
+      });
+      refreshShelfButton();
+
       // 初始化加载
       loadBook();
+      // 标题对齐正文区中心（等首帧布局完成后再算一次）
+      syncTitleCenter();
+      requestAnimationFrame(() => requestAnimationFrame(syncTitleCenter));
 
-      // 页面加载时恢复上次的文件树状态（当前目录 + 展开集合 + 下区目录）
+      // 页面加载时恢复上次的文件树状态（当前目录 + 展开集合 + 下区目录）。
+      // 先给 loadFileTree 传一个哨兵值：扫描完成后由 restoreTreeCurrentDir
+      // 在扫描结果就绪后再决定是否恢复，避免在扫描前误判并被 loadFileTree 重置。
       (function restoreFileTree() {
         const state = loadTreeState();
         if (!state.dir) return;
         treeExpanded = state.expanded;
-        currentDirPath = state.currentDir;
-        loadFileTree(state.dir, true);
+        if (state.currentDir) currentDirPath = state.currentDir;
+        // 标记待恢复目录，loadFileTree 扫描完后统一处理
+        window.__pendingRestoreDir = state.currentDir;
+        loadFileTree(state.dir, true).then(() => {
+          restoreTreeCurrentDir(window.__pendingRestoreDir);
+          window.__pendingRestoreDir = '';
+        });
       })();
+
+      // 扫描完成后决定下区当前目录：恢复值命中且为目录节点才采用，否则回根目录。
+      function restoreTreeCurrentDir(savedDir) {
+        const node = savedDir && fileTreeData ? findNodeByPath(fileTreeData, savedDir) : null;
+        if (node && node.is_dir) {
+          currentDirPath = savedDir;
+          renderFileList();
+          saveTreeState();
+        } else if (currentDirPath !== '') {
+          currentDirPath = '';
+          renderFileList();
+          saveTreeState();
+        }
+      }
+      console.log('[reader] script end OK');
     </script>
   </body>
 </html>
