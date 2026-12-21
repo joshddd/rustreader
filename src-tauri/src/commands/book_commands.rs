@@ -45,6 +45,15 @@ pub async fn get_all_books(storage: State<'_, JsonStorage>) -> Result<Vec<Book>,
         .map_err(|e| format!("获取书籍列表失败: {}", e))
 }
 
+/// 从书架删除书籍命令（同时删除该书的书签；返回是否找到并删除）
+#[tauri::command]
+pub async fn remove_book(book_id: String, storage: State<'_, JsonStorage>) -> Result<bool, String> {
+    let id = Uuid::parse_str(&book_id)
+        .map_err(|e| format!("无效的书籍 ID: {}", e))?;
+    storage.remove_book(id)
+        .map_err(|e| format!("删除书籍失败: {}", e))
+}
+
 /// 添加书签命令
 /// book_id 可选：从文件树打开的书没有书库 ID，此时按 file_path 查找或自动登记
 #[tauri::command]
