@@ -71,6 +71,9 @@ impl BookImporter {
 
         match extension.as_str() {
             "txt" => Ok(BookFormat::Txt),
+            "html" | "htm" => Ok(BookFormat::Html),
+            "doc" => Ok(BookFormat::Doc),
+            "docx" => Ok(BookFormat::Docx),
             "epub" => Ok(BookFormat::Epub),
             "mobi" => Ok(BookFormat::Mobi),
             "pdf" => Ok(BookFormat::Pdf),
