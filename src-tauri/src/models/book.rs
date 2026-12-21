@@ -26,6 +26,9 @@ pub struct Book {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum BookFormat {
     Txt,
+    Html,
+    Doc,
+    Docx,
     Epub,
     Mobi,
     Pdf,
@@ -52,10 +55,15 @@ impl Book {
 }
 
 /// 书签模型
+/// 书签独立于书架：未入书架的文件也能加书签，因此以 file_path 作为主标识，
+/// book_id 仅在该文件已入书架时记录（缺省为 None）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Bookmark {
     pub id: Uuid,
-    pub book_id: Uuid,
+    #[serde(default)]
+    pub book_id: Option<Uuid>,
+    #[serde(default)]
+    pub file_path: Option<String>,
     pub page: i32,
     pub position: Option<String>,
     pub note: Option<String>,
