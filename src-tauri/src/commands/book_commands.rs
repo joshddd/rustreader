@@ -1,4 +1,4 @@
-use tauri::State;
+use tauri::{Manager, State};
 use uuid::Uuid;
 
 use crate::models::{Book, Bookmark, LastReading};
@@ -45,6 +45,14 @@ pub async fn get_all_books(storage: State<'_, JsonStorage>) -> Result<Vec<Book>,
         .map_err(|e| format!("获取书籍列表失败: {}", e))
 }
 
+/// 判断文件是否已在书架中（按文件路径）
+#[tauri::command]
+pub async fn is_book_on_shelf(file_path: String, storage: State<'_, JsonStorage>) -> Result<bool, String> {
+    storage.find_book_by_path(&file_path)
+        .map(|b| b.is_some())
+        .map_err(|e| format!("查询书架失败: {}", e))
+}
+
 /// 从书架删除书籍命令（同时删除该书的书签；返回是否找到并删除）
 #[tauri::command]
 pub async fn remove_book(book_id: String, storage: State<'_, JsonStorage>) -> Result<bool, String> {
@@ -55,7 +63,7 @@ pub async fn remove_book(book_id: String, storage: State<'_, JsonStorage>) -> Re
 }
 
 /// 添加书签命令
-/// book_id 可选：从文件树打开的书没有书库 ID，此时按 file_path 查找或自动登记
+/// 书签独立于书架：以 file_path 为主标识，未入书架的文件也能加书签，不自动登记
 #[tauri::command]
 pub async fn add_bookmark(
     book_id: Option<String>,
@@ -65,41 +73,28 @@ pub async fn add_bookmark(
     position: Option<String>,
     storage: State<'_, JsonStorage>,
 ) -> Result<Bookmark, String> {
-    // 1) 优先用传入的 book_id（有效的 UUID）
-    let mut resolved_id: Option<Uuid> = book_id
+    let fp = file_path
+        .clone()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "缺少 filePath，无法添加书签".to_string())?;
+
+    // 仅当文件已在书架中时记录 book_id（优先用传入的 book_id，否则按 file_path 查找）
+    let resolved_id = book_id
         .as_deref()
         .filter(|s| !s.is_empty())
-        .and_then(|s| Uuid::parse_str(s).ok());
-
-    // 2) 没有 book_id 时，按 file_path 在书库中找到对应的书
-    if resolved_id.is_none() {
-        if let Some(fp) = file_path.as_deref().filter(|s| !s.is_empty()) {
-            let books = storage.get_all_books().map_err(|e| format!("读取书库失败: {}", e))?;
-            resolved_id = books
-                .into_iter()
-                .find(|b| b.file_path == fp)
-                .map(|b| b.id);
-        }
-    }
-
-    // 3) 书库里也没有 → 自动为这个文件创建一条书籍记录
-    if resolved_id.is_none() {
-        let fp = file_path
-            .clone()
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| "缺少 bookId 和 filePath，无法添加书签".to_string())?;
-        if let Ok(book) = BookImporter::import_book(std::path::Path::new(&fp)) {
-            let id = book.id;
-            storage.add_book(book).map_err(|e| format!("登记书籍失败: {}", e))?;
-            resolved_id = Some(id);
-        }
-    }
-
-    let book_id = resolved_id.ok_or_else(|| "无法确定书籍 ID，添加书签失败".to_string())?;
+        .and_then(|s| Uuid::parse_str(s).ok())
+        .or_else(|| {
+            storage
+                .find_book_by_path(&fp)
+                .ok()
+                .flatten()
+                .map(|b| b.id)
+        });
 
     let bookmark = Bookmark {
         id: Uuid::new_v4(),
-        book_id,
+        book_id: resolved_id,
+        file_path: Some(fp),
         page,
         position: position.filter(|s| !s.is_empty()),
         note,
@@ -113,35 +108,26 @@ pub async fn add_bookmark(
 }
 
 /// 获取书签列表命令
-/// book_id 可选：没有时按 file_path 在书库中查找对应书籍
+/// 优先按 file_path 查（未入书架的文件也能有书签）；路径为空时按 book_id 查
 #[tauri::command]
 pub async fn get_bookmarks(
     book_id: Option<String>,
     file_path: Option<String>,
     storage: State<'_, JsonStorage>,
 ) -> Result<Vec<Bookmark>, String> {
-    let mut resolved_id: Option<Uuid> = book_id
+    let mut marks = if let Some(fp) = file_path.as_deref().filter(|s| !s.is_empty()) {
+        storage.get_bookmarks_by_path(fp)
+            .map_err(|e| format!("获取书签失败: {}", e))?
+    } else if let Some(id) = book_id
         .as_deref()
         .filter(|s| !s.is_empty())
-        .and_then(|s| Uuid::parse_str(s).ok());
-
-    if resolved_id.is_none() {
-        if let Some(fp) = file_path.as_deref().filter(|s| !s.is_empty()) {
-            let books = storage.get_all_books().map_err(|e| format!("读取书库失败: {}", e))?;
-            resolved_id = books
-                .into_iter()
-                .find(|b| b.file_path == fp)
-                .map(|b| b.id);
-        }
-    }
-
-    let Some(book_id) = resolved_id else {
-        // 这本书还没登记过书库记录（也就没有书签），返回空列表
-        return Ok(Vec::new());
+        .and_then(|s| Uuid::parse_str(s).ok())
+    {
+        storage.get_bookmarks(id)
+            .map_err(|e| format!("获取书签失败: {}", e))?
+    } else {
+        Vec::new()
     };
-
-    let mut marks = storage.get_bookmarks(book_id)
-        .map_err(|e| format!("获取书签失败: {}", e))?;
     marks.sort_by_key(|b| b.page);
     Ok(marks)
 }
@@ -166,6 +152,29 @@ pub async fn read_txt_file(file_path: String) -> Result<TextContent, String> {
         content: decoded.text,
         encoding: decoded.encoding.to_string(),
     })
+}
+
+/// 按扩展名分流读取：txt 走编码检测；html/doc/docx/epub 抽取为纯文本
+#[tauri::command]
+pub async fn read_book_file(file_path: String) -> Result<TextContent, String> {
+    let path = std::path::Path::new(&file_path);
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "txt" => read_txt_file(file_path).await,
+        "html" | "htm" | "doc" | "docx" | "epub" => {
+            let extracted = crate::services::extract_text::extract(path)
+                .map_err(|e| format!("读取文件失败: {}", e))?;
+            Ok(TextContent {
+                content: extracted.text,
+                encoding: extracted.format.to_string(),
+            })
+        }
+        _ => Err(format!("不支持的文件格式: {}", ext)),
+    }
 }
 
 /// 读取 TXT 文件内容命令（手动指定编码，用于自动检测不准时切换）
@@ -217,7 +226,7 @@ pub struct FileNode {
     pub children: Option<Vec<FileNode>>,
 }
 
-const SUPPORTED_EXTS: [&str; 4] = ["txt", "epub", "mobi", "pdf"];
+const SUPPORTED_EXTS: [&str; 8] = ["txt", "html", "htm", "doc", "docx", "epub", "mobi", "pdf"];
 const MAX_TREE_NODES: usize = 5000;
 
 /// 递归扫描目录，构建文件树（仅保留可读文件，目录优先排序）
@@ -290,7 +299,7 @@ fn scan_dir(dir: &std::path::Path, count: &mut usize, depth: usize) -> Vec<FileN
 }
 
 /// 保存阅读进度命令（滚动/翻页时防抖调用，退出前也会调用一次）
-/// book_id 可选：没有时按 filePath 查找或自动登记
+/// book_id 可选：没有时按 filePath 查找书架记录；未入书架时只更新 last_reading，不自动登记
 #[tauri::command]
 pub async fn save_reading_progress(
     book_id: Option<String>,
