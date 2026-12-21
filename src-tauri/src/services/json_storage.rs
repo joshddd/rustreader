@@ -78,7 +78,7 @@ impl JsonStorage {
         data.books.retain(|b| b.id != book_id);
         let removed = data.books.len() < before;
         if removed {
-            data.bookmarks.retain(|b| b.book_id != book_id);
+            data.bookmarks.retain(|b| b.book_id != Some(book_id));
             if data.last_reading.as_ref().is_some_and(|r| r.book_id == Some(book_id)) {
                 data.last_reading = None;
             }
@@ -100,11 +100,19 @@ impl JsonStorage {
         self.save(&data)
     }
 
-    /// 获取书签
+    /// 按书架 ID 获取书签（已入书架的文件）
     pub fn get_bookmarks(&self, book_id: Uuid) -> Result<Vec<Bookmark>> {
         let data = self.load()?;
         Ok(data.bookmarks.into_iter()
-            .filter(|b| b.book_id == book_id)
+            .filter(|b| b.book_id == Some(book_id))
+            .collect())
+    }
+
+    /// 按文件路径获取书签（未入书架的文件）
+    pub fn get_bookmarks_by_path(&self, file_path: &str) -> Result<Vec<Bookmark>> {
+        let data = self.load()?;
+        Ok(data.bookmarks.into_iter()
+            .filter(|b| b.file_path.as_deref() == Some(file_path))
             .collect())
     }
 
@@ -132,8 +140,9 @@ impl JsonStorage {
         Ok(data.books.into_iter().find(|b| b.file_path == file_path))
     }
 
-    /// 保存阅读进度：按 ID（优先）或文件路径找到书籍，更新页码/进度/字符位置/最后阅读时间；
-    /// 找不到则自动登记一条书籍记录（文件树打开的书）。同时写入 last_reading 供下次启动恢复。
+    /// 保存阅读进度：仅当文件已在书架中时更新其页码/进度/字符位置/最后阅读时间；
+    /// 未入书架的文件不自动登记（书架只放用户精选的文件，见 import_book / import_directory）。
+    /// 同时写入 last_reading 供下次启动恢复。
     pub fn update_reading_progress(
         &self,
         book_id: Option<Uuid>,
@@ -146,16 +155,8 @@ impl JsonStorage {
     ) -> Result<()> {
         let mut data = self.load()?;
 
-        let mut idx = book_id.and_then(|id| data.books.iter().position(|b| b.id == id))
+        let idx = book_id.and_then(|id| data.books.iter().position(|b| b.id == id))
             .or_else(|| data.books.iter().position(|b| b.file_path == file_path));
-
-        if idx.is_none() {
-            let path = std::path::Path::new(file_path);
-            if let Ok(book) = crate::services::BookImporter::import_book(path) {
-                data.books.push(book);
-                idx = Some(data.books.len() - 1);
-            }
-        }
 
         if let Some(i) = idx {
             let b = &mut data.books[i];
