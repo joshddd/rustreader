@@ -163,7 +163,7 @@ impl DatabaseService {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 bookmark.id.to_string(),
-                bookmark.book_id.to_string(),
+                bookmark.book_id.map(|id| id.to_string()),
                 bookmark.page,
                 bookmark.position,
                 bookmark.note,
@@ -187,7 +187,8 @@ impl DatabaseService {
             .query_map(params![book_id.to_string()], |row| {
                 Ok(Bookmark {
                     id: Uuid::parse_str(&row.get::<_, String>(0)?).unwrap(),
-                    book_id: Uuid::parse_str(&row.get::<_, String>(1)?).unwrap(),
+                    book_id: row.get::<_, Option<String>>(1)?.and_then(|s| Uuid::parse_str(&s).ok()),
+                    file_path: None,
                     page: row.get(2)?,
                     position: row.get(3)?,
                     note: row.get(4)?,
