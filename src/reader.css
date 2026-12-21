@@ -38,31 +38,38 @@ body {
   display: flex;
   flex-direction: column;
   height: 100vh;
+  position: relative;
+  /* 界面最下方的细边框 */
+  border-bottom: 2px solid var(--read-border);
 }
 
-/* 顶部工具栏 */
+/* 顶部工具栏（收窄高度，把更多空间留给阅读区） */
 .reader-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 1rem 2rem;
+  padding: 0.45rem 1.5rem;
   background: var(--read-panel);        /* 比文字区略浅的外围色 */
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--read-border);
   position: sticky;
   top: 0;
   z-index: 100;
+  /* 标题区用 margin-left 平移时不要把 actions 挤出 header：
+     标题区在 flex 布局中可收缩，actions 固定宽度 */
+  min-width: 0;
 }
 
 .btn-back {
-  padding: 0.5rem 1rem;
+  padding: 0.35rem 0.7rem;
   border: none;
   background: transparent;
   color: #667eea;
   cursor: pointer;
-  font-size: 1rem;
+  font-size: 0.95rem;
   font-weight: 500;
   transition: all 0.2s;
+  flex-shrink: 0;
 }
 
 .btn-back:hover {
@@ -70,26 +77,60 @@ body {
   transform: translateX(-4px);
 }
 
+/* 书名 + 状态小字成组，在左右按钮之间居中；状态紧跟书名，不再被推到最右 */
+.header-title {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  /* 标题偏移只用 margin-left，不用 transform：
+     transform 会创建层叠上下文并盖住 .header-actions，
+     margin 只是把 flex 子项平移，按钮区始终保持在标题之上 */
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+  /* 标题区是 flex:1 容器，overflow:hidden 会把超出容器的子项裁掉，
+     导致标题看起来被推到最右、右侧按钮区被吞掉 */
+  overflow: visible;
+}
+.header-title > * {
+  pointer-events: auto;
+}
+
 .book-title {
-  flex: 1;
+  flex: 0 1 auto;
+  min-width: 0;
   text-align: center;
-  font-size: 1.2rem;
+  font-size: 1.15rem;
   font-weight: 600;
-  margin: 0 1rem;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .header-actions {
   display: flex;
-  gap: 0.5rem;
+  gap: 0.4rem;
+  flex-shrink: 0;
+  flex: 0 0 auto;
+  /* 标题用 margin-left 平移，actions 固定在 header 右缘，不被挤出 */
+  margin-left: auto;
+  /* 标题用 margin-left 平移，不再依赖层叠上下文；
+     按钮区仍显式抬高层级，确保视觉上始终在标题之上 */
+  position: relative;
+  z-index: 10;
 }
 
 .btn-icon {
-  width: 40px;
-  height: 40px;
+  width: 34px;
+  height: 34px;
   border: none;
   background: transparent;
   cursor: pointer;
-  font-size: 1.2rem;
+  font-size: 1.1rem;
   border-radius: 8px;
   transition: all 0.2s;
 }
@@ -194,47 +235,28 @@ body.is-dark .custom-scrollbar { background: rgba(255, 255, 255, 0.05); }
   transition: background-color 0.3s, color 0.3s;
 }
 
-/* 底部控制栏 */
-.reader-footer {
-  padding: 1rem 2rem;
-  background: var(--read-panel);        /* 比文字区略浅的外围色 */
-  backdrop-filter: blur(10px);
-  border-top: 1px solid var(--read-border);
-  position: sticky;
-  bottom: 0;
-}
-
-.page-controls {
+/* 顶部状态小字：紧跟书名，横向显示页码与编码（原底部控制栏已移除） */
+.title-status {
   display: flex;
+  flex-direction: row;
   align-items: center;
-  justify-content: center;
-  gap: 2rem;
-}
-
-.btn-page {
-  padding: 0.5rem 1.5rem;
-  border: 1px solid var(--read-border);
-  background: var(--read-panel);
-  color: var(--read-fg);
-  border-radius: 6px;
-  cursor: pointer;
-  font-size: 0.9rem;
-  transition: all 0.2s;
-}
-
-.btn-page:hover {
-  border-color: #667eea;
-  background: #f0f4ff;
-}
-
-body.is-dark .btn-page:hover {
-  background: #333;
-  border-color: #667eea;
+  gap: 0.6rem;
+  flex-shrink: 0;
+  line-height: 1.2;
 }
 
 .page-info {
-  font-size: 0.9rem;
-  color: #666;
+  font-size: 0.74rem;
+  color: var(--read-fg);
+  opacity: 0.72;
+  white-space: nowrap;
+}
+
+.encoding-info {
+  font-size: 0.7rem;
+  color: var(--read-fg);
+  opacity: 0.55;
+  white-space: nowrap;
 }
 
 /* 设置面板 */
@@ -576,7 +598,7 @@ body.is-dark .scheme-card.active { border-color: #667eea; }
 @media (max-width: 768px) {
   .file-tree-panel { width: 200px; }
   .reader-header {
-    padding: 0.75rem 1rem;
+    padding: 0.4rem 1rem;
   }
 
   .book-title {
@@ -587,25 +609,9 @@ body.is-dark .scheme-card.active { border-color: #667eea; }
     padding: 1rem;
   }
 
-  .reader-footer {
-    padding: 0.75rem 1rem;
+  .title-status {
+    display: none;
   }
-
-  .page-controls {
-    gap: 1rem;
-  }
-
-  .btn-page {
-    padding: 0.4rem 1rem;
-    font-size: 0.85rem;
-  }
-}
-/* 编码信息 */
-.encoding-info {
-  font-size: 0.75rem;
-  color: #888;
-  text-align: center;
-  margin-top: 0.5rem;
 }
 
 /* 编码选择下拉框 */
@@ -627,6 +633,7 @@ body.is-dark .scheme-card.active { border-color: #667eea; }
   display: flex;
   flex-direction: column;
   min-height: 0;
+  position: relative;
   background: var(--read-panel);        /* 比文字区略浅的外围色 */
   border-right: 1px solid var(--read-border);
   backdrop-filter: blur(10px);
@@ -856,9 +863,21 @@ body.is-dark .scheme-card.active { border-color: #667eea; }
 }
 .btn-favorites:hover { background: rgba(245, 166, 35, 0.24); }
 
+/* 加入书架：未入书架时中性色，入书架后琥珀色高亮 */
+.btn-shelf {
+  color: var(--read-fg, #333);
+  background: rgba(128, 128, 128, 0.10);
+}
+.btn-shelf:hover { background: rgba(128, 128, 128, 0.22); }
+.btn-shelf.on-shelf {
+  color: #f5a623;
+  background: rgba(245, 166, 35, 0.22);
+}
+.btn-shelf.on-shelf:hover { background: rgba(245, 166, 35, 0.32); }
+
 .favorites-panel {
   position: fixed;
-  top: 64px;
+  top: 52px;
   left: 16px;
   z-index: 900;
 }
@@ -935,7 +954,7 @@ body.is-dark .favorites-panel-header { border-bottom-color: #444; }
 
 .bookmark-panel {
   position: fixed;
-  top: 64px;
+  top: 52px;
   right: 24px;
   z-index: 900;
 }
