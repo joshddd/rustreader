@@ -60,11 +60,31 @@ impl JsonStorage {
         Ok(())
     }
 
-    /// 添加书籍
-    pub fn add_book(&self, book: Book) -> Result<()> {
+    /// 添加书籍（按文件路径去重：已在书架中则不重复插入，返回已有的记录）
+    pub fn add_book(&self, book: Book) -> Result<Book> {
         let mut data = self.load()?;
-        data.books.push(book);
-        self.save(&data)
+        if let Some(existing) = data.books.iter().find(|b| b.file_path == book.file_path) {
+            return Ok(existing.clone());
+        }
+        data.books.push(book.clone());
+        self.save(&data)?;
+        Ok(book)
+    }
+
+    /// 删除书籍（按 ID）：同时删除该书的书签；若上次阅读会话指向该书则清除
+    pub fn remove_book(&self, book_id: Uuid) -> Result<bool> {
+        let mut data = self.load()?;
+        let before = data.books.len();
+        data.books.retain(|b| b.id != book_id);
+        let removed = data.books.len() < before;
+        if removed {
+            data.bookmarks.retain(|b| b.book_id != book_id);
+            if data.last_reading.as_ref().is_some_and(|r| r.book_id == Some(book_id)) {
+                data.last_reading = None;
+            }
+            self.save(&data)?;
+        }
+        Ok(removed)
     }
 
     /// 获取所有书籍
