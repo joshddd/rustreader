@@ -204,7 +204,6 @@
     <div class="toolbar" id="toolbar">
       <button id="btn-import" class="btn btn-primary">📂 导入书籍</button>
       <button id="btn-import-dir" class="btn">📁 导入目录</button>
-      <button id="btn-refresh" class="btn">🔄 刷新列表</button>
     </div>
 
     <div class="book-list-container" id="book-list-container">
@@ -236,7 +235,6 @@
       var toolbarEl = document.getElementById('toolbar');
       var btnImport = document.getElementById('btn-import');
       var btnImportDir = document.getElementById('btn-import-dir');
-      var btnRefresh = document.getElementById('btn-refresh');
       var btnManage = document.getElementById('btn-manage');
       var manageMenu = document.getElementById('manage-menu');
       var selectionInfoEl = document.getElementById('selection-info');
@@ -602,7 +600,7 @@
         try {
           var selected = await t.dialog.open({
             multiple: false,
-            filters: [{ name: '电子书', extensions: ['txt', 'epub', 'mobi', 'pdf'] }]
+            filters: [{ name: '电子书', extensions: ['txt', 'html', 'htm', 'doc', 'docx', 'epub', 'mobi', 'pdf'] }]
           });
           if (selected) {
             updateStatus('正在导入: ' + selected);
@@ -635,7 +633,6 @@
 
       btnImport.addEventListener('click', importBook);
       btnImportDir.addEventListener('click', importDirectory);
-      btnRefresh.addEventListener('click', loadBooks);
 
       syncMenuActive();
       updateStatus('就绪');
