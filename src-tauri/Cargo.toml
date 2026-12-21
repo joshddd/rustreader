@@ -1,6 +1,6 @@
 [package]
 name = "rustreader"
-version = "1.2.0"
+version = "1.3.0"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2024"
@@ -50,6 +50,12 @@ uuid = { version = "1.10", features = ["v4", "serde"] }
 
 # 编码检测
 encoding_rs = "0.8"
+
+# ZIP 容器解析（docx / epub 都是 zip 封装）
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+# XML 流式解析（docx document.xml、epub container.xml / OPF / XHTML）
+quick-xml = "0.42"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
